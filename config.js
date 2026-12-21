@@ -1,0 +1,224 @@
+// ─────────────────────────────────────────────────────────────────────────────
+//  Holobox Drone Reveal: every threshold, timing and look setting lives here.
+//  Edit and reload the page (F5). No build step.
+// ─────────────────────────────────────────────────────────────────────────────
+export default {
+  // 'interactive': hands control the drone live (see `interactive` below).
+  // 'show': one gesture plays a timed show (see `timeline`).
+  mode: 'interactive',
+
+  // ── Interactive mode ──────────────────────────────────────────────────────
+  //  hands down → drone floats in the back, moving gently up and down
+  //  both hands raised above the shoulders and joined → drone comes to the centre
+  //  hands move apart → drone explodes · hands join → parts come back together
+  //  hands down again (or the person leaves) → drone goes back
+  //  Heights are in shoulder widths below the shoulder line (0 = shoulder line).
+  interactive: {
+    // The drone floats in the centre. Hands open → it explodes; hands close (palms together) → it
+    // rebuilds. Works at any height. Distances are in shoulder widths, so near or far doesn't matter.
+    joinThreshold: 0.65,     // palms closer than this = closed
+    apartThreshold: 1.1,     // palms farther than this = open (in between: no change)
+    openHoldMs: 200,         // hands must stay open this long before the drone opens
+    closeHoldMs: 150,        // hands must stay closed this long before the drone closes
+    lostMs: 3000,            // nobody seen this long → drone rebuilds
+    dropoutMs: 300,          // ride over detection gaps shorter than this
+    smoothingMs: 60,         // smoothing of the hand gap
+    wristVisibility: 0.5,    // pose wrists below this visibility count as not seen
+    chestLine: 0.5,          // (used only to accept wrists that leave the frame at the sides)
+    // Turning (only with the drone open; it opens first if needed): keep one hand down and
+    // swipe the other one sideways → one full 360° turn in that direction.
+    swipeDistance: 0.6,      // how far the hand must move sideways (shoulder widths) ...
+    swipeWindowMs: 700,      // ... within this time
+    spinDuration: 1.4,       // seconds for one full turn
+    spinCooldownMs: 500,     // pause after a turn before the next swipe counts
+    homeTime: 0.3,           // how quickly it turns back to the front when the hands join
+    bobAmplitude: 0.15,      // up/down movement (drone sizes)
+    bobPeriod: 2.8,          // seconds per up/down cycle
+    rotationSpeed: 0,        // degrees/second (0 = no turning)
+    explodeSpeed: 1.8,       // exploded_view playback speed (1 = original)
+    blend: 0.25,             // blend time between hover and exploded_view
+    burstOnExplode: false,   // light burst from the hands when it explodes
+    // left from the earlier "raise your hands" version (not used now)
+    raiseLine: 0.0, downLine: 0.9, apartHoldMs: 250, maxFallSpeed: 99, returnDelayMs: 1500,
+    parkPosition: { x: 0, y: 0, z: 0 },
+    hints: { idle: '', center: '', exploded: '' },
+  },
+
+  // Diagnostics: record what the camera detects to logs/ (for tuning). Turn off for the event.
+  diagnostics: { record: true, thumbsPerSecond: 2 },
+
+  // ── Display ───────────────────────────────────────────────────────────────
+  display: {
+    aspect: 9 / 16,          // portrait 1080x1920; letterboxed in black on other windows
+    pixelRatio: 'auto',      // 'auto' = devicePixelRatio (max 2), or a number like 1
+    background: 0xffffff,    // white (transparent-LCD Holobox). Use 0x000000 for a black hologram look
+    theme: 'auto',           // 'auto' picks light/dark from the background; or force 'light' / 'dark'
+    contactShadow: false,    // soft shadow under the drone (light theme only)
+    showHint: false,         // the hand icon + "Raise your hands…" text under the drone
+    allowDebug: false,       // true = D key / ?debug open the camera + numbers overlay
+    toneMappingExposure: 0.95,
+    bloom: { strength: 0.32, radius: 0.5, threshold: 1.0 }, // threshold 1 = only HDR light (burst) glows
+  },
+
+  // ── Model ─────────────────────────────────────────────────────────────────
+  model: {
+    url: 'drone/model.glb',
+    clips: { hover: 'hover', explode: 'exploded_view', assembly: 'step_by_step' },
+    // Optional orientation fix applied to the model (radians).
+    rotation: { x: 0, y: 0, z: 0 },
+  },
+
+  // ── Framing (the camera auto-fits the drone so nothing is ever cut off) ──
+  framing: {
+    fov: 28,                 // vertical field of view in degrees
+    elevationDeg: 18,        // camera looks slightly down on the drone
+    margin: 1.0,             // 1.0 = widest point just touches the screen edges (never cut off); larger = more air
+    verticalBias: 0.0,       // shift the drone up (+) or down (-), fraction of screen height
+    lookAhead: 0.7,          // seconds the camera zoom anticipates the exploded parts
+    smoothing: 0.45,         // seconds; camera zoom easing time
+    boundsSamples: 80,       // samples of exploded_view used to measure the parts' extent
+  },
+
+  // ── Camera input ──────────────────────────────────────────────────────────
+  camera: {
+    // Automatic camera choice. Cameras are scored by name; the best one wins.
+    // Run with ?debug and press D to see every camera's name and score.
+    preferredLabels: [],     // name fragments in priority order, e.g. ['Logitech BRIO', 'C920']
+    avoidLabels: ['virtual', 'obs', 'manycam', 'xsplit', 'snap camera', 'nvidia broadcast',
+                  'ir camera', 'infrared', 'windows hello', 'depth', 'meta quest', 'oculus'],
+    preferExternal: true,    // prefer a USB camera over a built-in "integrated" one
+    facing: 'front',         // Android/tablets: 'front' (faces the visitor), 'back', or '' (don't care)
+    switchOnPlug: true,      // if a better camera is plugged in later, switch to it
+    width: 1280,
+    height: 720,
+    frameRate: 30,
+    mirror: true,            // the user sees themselves mirrored (natural left/right)
+    restartDelayMs: 1500,    // retry delay if the camera disconnects
+  },
+
+  // ── MediaPipe ─────────────────────────────────────────────────────────────
+  vision: {
+    useWorker: true,         // run detection off the render thread (keeps 60fps)
+    parallelWorkers: true,   // pose and hand models in separate workers, each at its own pace (faster)
+    handMaxAgeMs: 160,       // combine a pose frame with hand results at most this old
+    handDelegate: 'CPU',     // hands on CPU so pose has the GPU to itself ('GPU' to share it)
+    handMaxFps: 12,          // hand model rate (pose is the main signal; hands refine it)
+    delegate: 'GPU',         // 'GPU' or 'CPU'
+    poseModel: 'models/pose_landmarker_lite.task', // or models/pose_landmarker_full.task (more accurate, slower)
+    handModel: 'models/hand_landmarker.task',
+    wasmPath: 'vendor/mediapipe/wasm',
+    numPoses: 2,             // track up to N people, then use the nearest
+    numHands: 2,
+    minPoseDetectionConfidence: 0.5,
+    minPosePresenceConfidence: 0.5,
+    minPoseTrackingConfidence: 0.5,
+    minHandDetectionConfidence: 0.45,
+    minHandPresenceConfidence: 0.45,
+    minHandTrackingConfidence: 0.45,
+    maxFps: 30,              // detection rate cap
+  },
+
+  // ── Gesture ("hands together → open") ─────────────────────────────────────
+  //  Distances are measured in SHOULDER WIDTHS, so they work near and far.
+  gesture: {
+    togetherThreshold: 0.55, // palms closer than this count as "together"
+    apartThreshold: 1.05,    // palms farther than this count as "separated" → trigger
+    togetherHoldMs: 220,     // how long hands must stay together to arm
+    separationWindowMs: 1400,// after leaving "together", must reach apart within this time
+    smoothingMs: 45,         // low-pass time constant for the distance signal
+    minShoulderWidth: 0.07,  // ignore people whose shoulder width < this fraction of the image width (too far)
+    minWristVisibility: 0.35,// pose wrist visibility needed to trust pose wrists
+    handMatchRadius: 0.9,    // a detected hand belongs to the person if within this many shoulder widths of their pose wrist
+    lostTrackingMs: 700,     // no person for this long → disarm (must join hands again)
+    // separation speed (shoulder widths / second) mapped to burst strength 0..1
+    speedForMinBurst: 1.5,
+    speedForMaxBurst: 9.0,
+  },
+
+  // ── Show timeline (seconds) ───────────────────────────────────────────────
+  timeline: {
+    // Segments played after the gesture, in order. Remove or reorder freely:
+    //   'spin' (fast turn), 'tricks' (flight tricks), 'explode' (exploded_view), 'assembly' (step_by_step)
+    sequence: ['spin', 'tricks', 'explode', 'assembly'],
+    segmentGap: 0.7,         // hover pause between segments
+    tricks: {
+      list: ['flip', 'roll', 'riseSpin'],
+      durations: { flip: 1.5, roll: 1.4, riseSpin: 2.2 },
+      gap: 0.35,             // pause between tricks
+      lift: 0.32,            // how high tricks climb, in drone-sizes
+      inflate: 1.06,         // camera eases back this much during tricks (tilted silhouette)
+    },
+    assembly: {
+      start: 2.0,            // step_by_step section to play (seconds in the original clip)
+      end: 96.7,
+      timeScale: 5.5,        // playback speed (5.5x → about 17 s)
+      crossFade: 1.3,        // parts fly from the drone to the layout
+      holdLayout: 0.4,       // pause on the layout before building
+      crossFadeOut: 1.0,
+      layoutXMin: -0.3,      // the layout table: parts starting left of this x ...
+      layoutYMax: -0.35,     // ... and below this y wait on the table (hidden until they move)
+      popIn: 0.3,            // seconds for a part to pop in when it leaves the table
+    },
+    burstLead: 0.18,         // burst starts, then the drone reacts
+    spinDuration: 1.6,       // (drone always visible) fast spin when the gesture fires
+    spinTurns: 1,
+    spinLift: 0.06,          // small rise during the spin, in drone-sizes
+    showRotationSpeed: 8,    // turntable speed during the show, degrees/second
+    // only used when idle.showDrone is false (drone hidden while idle):
+    flyInDuration: 2.1,
+    flyInSpins: 1.25,        // full turns while flying in
+    flyInDepth: 8,           // the drone emerges from the burst, this many drone-sizes behind it
+    hoverAfterFlyIn: 1.0,    // hover after the spin / fly-in, before exploding
+    crossFade: 0.55,         // blend time between hover and exploded_view
+    explodeTimeScale: 0.85,  // playback speed of exploded_view (1 = original 6.5s)
+    explodePauseAt: 0.45,    // fraction of the clip where the parts are fully exploded
+    explodePause: 0.6,       // extra hold at full explosion (0 = none)
+    hoverAfterAssemble: 1.1,
+    flyOutDuration: 1.5,
+    flyOutSpins: 0.75,
+    flyOutTo: { x: 0, y: 1.6, z: -7 },
+    idleReturnDelay: 0.5,    // pause before the hint comes back
+  },
+
+  // ── Light burst ───────────────────────────────────────────────────────────
+  burst: {
+    minParticles: 600,
+    maxParticles: 2400,
+    minSpeed: 0.5,           // in drone-sizes per second
+    maxSpeed: 1.8,
+    life: [0.9, 2.2],        // seconds [min, max]
+    size: [0.008, 0.024],    // fraction of drone size
+    homingFraction: 0.32,    // share of particles that stream into the drone as it arrives
+    colors: ['#ffffff', '#bfefff', '#6fd3ff', '#3b82ff', '#ffd9a0'],      // dark theme (emitted light)
+    lightColors: ['#0a5cff', '#1e88ff', '#00a6e6', '#5aa9ff', '#0040c0'], // light theme (blue sparks)
+    intensity: 2.6,          // HDR brightness (feeds bloom)
+    flash: 3,                // peak point-light intensity at the burst (lights the drone)
+    shockwave: true,
+    testStrength: 0.75,      // strength used by the Space key test
+    // Where the hands are on screen: camera coordinates are squeezed toward the centre by this
+    originRange: 0.7,
+  },
+
+  // ── Idle ambience & hint ─────────────────────────────────────────────────
+  idle: {
+    showDrone: true,         // drone visible and rotating while idle; false = hidden until the gesture
+    rotationSpeed: 20,       // idle rotation, degrees/second
+    hintText: 'Join your hands, then open them',
+    armedText: 'Now open them',
+    dustCount: 0,            // floating dust specks (0 = none)
+    dustOpacity: 0.35,
+  },
+
+  // ── Studio lighting ───────────────────────────────────────────────────────
+  lighting: {
+    environmentIntensity: 0.45,
+    key:  { color: '#fff4e6', intensity: 1.8, pos: [ 3.0, 4.0, 4.0] },
+    fill: { color: '#cfe0ff', intensity: 0.5, pos: [-4.0, 1.0, 3.0] },
+    rimL: { color: '#8fc8ff', intensity: 2.6, pos: [-3.5, 2.0, -4.0] },
+    rimR: { color: '#ffffff', intensity: 2.0, pos: [ 3.5, 2.5, -4.0] },
+    top:  { color: '#ffffff', intensity: 0.5, pos: [ 0.0, 6.0, 0.5] },
+  },
+
+  // ── Keys ──────────────────────────────────────────────────────────────────
+  keys: { debug: 'KeyD', test: 'Space', clickToTest: true }, // clickToTest: a mouse click/tap also plays the show
+};

@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <title>Drone Reveal</title>
+  <link rel="icon" href="data:,">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/build/three.module.js",
+        "three/addons/": "./vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    html, body {
+      margin: 0; height: 100%; background: var(--bg, #000); overflow: hidden;
+      cursor: none; user-select: none; -webkit-user-select: none;
+    }
+    body { display: flex; align-items: center; justify-content: center; }
+    #stage { position: relative; background: var(--bg, #000); overflow: hidden; --u: 1px; }
+    #stage canvas { display: block; }
+    canvas.debug { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+
+    /* ── idle hint ─────────────────────────────────────────────────── */
+    #hint {
+      position: absolute; left: 0; right: 0; bottom: calc(150 * var(--u));
+      display: flex; flex-direction: column; align-items: center; gap: calc(46 * var(--u));
+      opacity: 0; transform: translateY(calc(24 * var(--u)));
+      transition: opacity 0.9s ease, transform 0.9s cubic-bezier(.2,.7,.2,1);
+      pointer-events: none; z-index: 3;
+    }
+    #hint.show { opacity: 1; transform: none; transition-delay: 0.15s; }
+    #hint-text {
+      font: 300 calc(46 * var(--u)) / 1.2 "Segoe UI Variable Display", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+      letter-spacing: 0.14em; color: rgba(225, 240, 255, 0.82); text-align: center;
+      text-shadow: 0 0 calc(18 * var(--u)) rgba(110, 190, 255, 0.45);
+      animation: breathe 4.2s ease-in-out infinite;
+    }
+    .palms { position: relative; width: calc(260 * var(--u)); height: calc(120 * var(--u)); }
+    .palm {
+      position: absolute; top: 0; width: calc(56 * var(--u)); height: calc(120 * var(--u));
+      border: calc(3 * var(--u)) solid rgba(170, 220, 255, 0.85);
+      box-shadow: 0 0 calc(18 * var(--u)) rgba(100, 180, 255, 0.55), inset 0 0 calc(12 * var(--u)) rgba(100, 180, 255, 0.35);
+      box-sizing: border-box;
+    }
+    .palm.l { left: 50%; border-radius: 60% 10% 10% 60% / 50% 20% 20% 50%; animation: palmL 3.2s cubic-bezier(.6,0,.3,1) infinite; }
+    .palm.r { left: 50%; border-radius: 10% 60% 60% 10% / 20% 50% 50% 20%; animation: palmR 3.2s cubic-bezier(.6,0,.3,1) infinite; }
+    .spark {
+      position: absolute; left: 50%; top: 50%; width: calc(14 * var(--u)); height: calc(14 * var(--u));
+      margin: calc(-7 * var(--u)) 0 0 calc(-7 * var(--u)); border-radius: 50%;
+      background: #fff; box-shadow: 0 0 calc(30 * var(--u)) calc(10 * var(--u)) rgba(140, 210, 255, 0.8);
+      opacity: 0; animation: spark 3.2s ease-out infinite;
+    }
+    @keyframes palmL { 0%,100% { transform: translateX(calc(-130 * var(--u))); } 35%,55% { transform: translateX(calc(-58 * var(--u))); } 70% { transform: translateX(calc(-150 * var(--u))); } }
+    @keyframes palmR { 0%,100% { transform: translateX(calc(74 * var(--u))); } 35%,55% { transform: translateX(calc(2 * var(--u))); } 70% { transform: translateX(calc(94 * var(--u))); } }
+    @keyframes spark { 0%,56% { opacity: 0; transform: scale(0.2); } 60% { opacity: 1; transform: scale(1.4); } 85%,100% { opacity: 0; transform: scale(3); } }
+    @keyframes breathe { 0%,100% { opacity: 0.72; } 50% { opacity: 1; } }
+
+    /* armed: hands detected together → invite to open */
+    #hint.armed #hint-text { color: #fff; text-shadow: 0 0 calc(26 * var(--u)) rgba(120, 210, 255, 0.9); animation: none; }
+    #hint.armed .palm { animation-play-state: paused; border-color: #fff; }
+    #hint.armed .palm.l { transform: translateX(calc(-58 * var(--u))); animation: none; }
+    #hint.armed .palm.r { transform: translateX(calc(2 * var(--u))); animation: none; }
+    #hint.armed .spark { animation: pulse 0.9s ease-in-out infinite; }
+    @keyframes pulse { 0%,100% { opacity: 0.5; transform: scale(0.9); } 50% { opacity: 1; transform: scale(1.5); } }
+
+    /* light theme (white background): dark ink instead of glow */
+    body.light #hint-text { color: rgba(20, 32, 52, 0.78); text-shadow: none; font-weight: 400; }
+    body.light .palm { border-color: rgba(30, 90, 200, 0.85); box-shadow: none; }
+    body.light .spark { background: #1e6bff; box-shadow: 0 0 calc(24 * var(--u)) calc(6 * var(--u)) rgba(30, 107, 255, 0.35); }
+    body.light #hint.armed #hint-text { color: #0b3d91; text-shadow: none; }
+    body.light #hint.armed .palm { border-color: #0a6cff; }
+    body.light #loader { background: rgba(0, 0, 0, 0.1); }
+    body.light #loader::after { background: #1e6bff; box-shadow: none; }
+
+    /* ── loader ────────────────────────────────────────────────────── */
+    #loader {
+      position: absolute; left: 50%; top: 50%; width: calc(320 * var(--u)); height: calc(2 * var(--u));
+      transform: translate(-50%, -50%); background: rgba(255,255,255,0.12); --p: 0;
+      color: #f88; font: 16px sans-serif; text-align: center; transition: opacity 0.8s; z-index: 4;
+    }
+    #loader::after {
+      content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--p) * 100%);
+      background: rgba(170, 220, 255, 0.85); box-shadow: 0 0 12px rgba(120, 200, 255, 0.8);
+    }
+    #loader.done { opacity: 0; }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <div id="hint" aria-live="polite">
+      <div class="palms"><div class="palm l"></div><div class="palm r"></div><div class="spark"></div></div>
+      <div id="hint-text"></div>
+    </div>
+    <div id="loader"></div>
+  </div>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,568 @@
+// Camera + MediaPipe driver + "hands together → open" gesture state machine.
+//
+// Events (EventTarget):
+//   'trigger' detail: { strength 0..1, speed, origin: {x, y} in screen-normalised coords }
+//   'armed'   detail: { armed: boolean }   (hands held together long enough)
+//   'status'  detail: { text }             (camera / detector status for the debug view)
+
+// Pose landmark indices
+const L_SHOULDER = 11, R_SHOULDER = 12, L_WRIST = 15, R_WRIST = 16;
+const L_PINKY = 17, R_PINKY = 18, L_INDEX = 19, R_INDEX = 20;
+// Hand landmark indices used for the palm centre
+const PALM = [0, 5, 9, 13, 17];
+
+export class GestureInput extends EventTarget {
+  constructor(config) {
+    super();
+    this.cfg = config;
+    this.g = config.gesture;
+    this.video = document.createElement('video');
+    this.video.muted = true;
+    this.video.playsInline = true;
+    this.video.setAttribute('aria-hidden', 'true');
+    // Never shown, but kept in the DOM so the browser keeps decoding frames.
+    Object.assign(this.video.style, { position: 'fixed', left: '-10px', top: '-10px', width: '2px', height: '2px', opacity: '0', pointerEvents: 'none' });
+    document.body.appendChild(this.video);
+
+    this.mode = 'starting';        // 'worker' | 'main' | 'starting' | 'failed'
+    this.delegates = null;
+    this.pending = false;
+    this.lastSent = 0;
+    this.lastFrameAt = 0;
+    this.busy = false;
+
+    // gesture state
+    this.phase = 'IDLE';            // IDLE | TOGETHER | ARMED | SEPARATING | BUSY | NO_PERSON
+    this.armed = false;
+    this.dnRaw = null;
+    this.dn = null;
+    this.lastT = 0;
+    this.lastSeen = 0;
+    this.togetherSince = 0;
+    this.lastTogether = null;       // { t, dn, origin }
+    this.leftAt = 0;
+
+    // debug / metrics
+    this.result = null;
+    this.person = null;
+    this.detMs = 0;
+    this.handMs = 0;
+    this.slots = [];
+    this.lastHands = null;
+    this.detFps = 0;
+    this.lastTrigger = null;
+    this.sig = { present: false, together: false, apart: false, raised: false, aboveChest: false, down: true, raisedTogetherSince: null, downSince: null, hand: null, cand: null, oneHand: null, track: [], swipe: null };
+    this.history = [];              // [{t, dn}] for the debug graph
+    this.status = 'starting camera…';
+  }
+
+  // ── public ────────────────────────────────────────────────────────────────
+  async start() {
+    await this.startCamera();
+    await this.startDetector();
+    this.pump();
+    // Watchdogs: restart the camera if frames stop arriving, and the detector
+    // worker if a frame never comes back.
+    setInterval(() => {
+      const now = performance.now();
+      // camera stall = video time stops advancing while the page is visible (rVFC pauses in background tabs)
+      if (this.video.currentTime !== this.lastVideoTime) { this.lastVideoTime = this.video.currentTime; this.videoProgressAt = now; }
+      const track = this.stream?.getVideoTracks()[0];
+      if (this.stream && document.visibilityState === 'visible' && (track?.readyState === 'ended' || now - (this.videoProgressAt || now) > 5000)) {
+        this.videoProgressAt = now;
+        this.setStatus('camera stalled, restarting…');
+        this.restartCamera();
+      }
+      const stuck = (this.slots || []).some((x) => x.worker && x.pending && now - x.lastSent > 10000);
+      if (stuck) {
+        this.setStatus('detector stalled, restarting workers…');
+        this.slots.forEach((x) => x.worker?.terminate());
+        this.slots = [];
+        this.mode = 'starting';
+        this.startDetector();
+      }
+    }, 2000);
+  }
+
+  setBusy(busy) {
+    this.busy = busy;
+    if (busy) {
+      this.setPhase('BUSY');
+      this.setArmed(false);
+    } else {
+      this.setPhase('IDLE');
+      this.lastTogether = null;
+    }
+  }
+
+  // ── camera ────────────────────────────────────────────────────────────────
+  /** Scores a camera by its name using config.camera rules (higher = better). */
+  scoreCamera(label) {
+    const c = this.cfg.camera;
+    const l = (label || '').toLowerCase();
+    let score = 0;
+    (c.preferredLabels || []).forEach((p, i) => { if (p && l.includes(p.toLowerCase())) score = Math.max(score, 1000 - i * 10); });
+    if ((c.avoidLabels || []).some((a) => a && l.includes(a.toLowerCase()))) score -= 2000;
+    if (c.preferExternal && /integrated|built-in|internal|facetime/.test(l)) score -= 50;
+    if (c.facing === 'front' && /facing back|back camera|rear/.test(l)) score -= 300;
+    if (c.facing === 'back' && /facing front|front camera|user/.test(l)) score -= 300;
+    if (c.facing === 'front' && /facing front|front camera/.test(l)) score += 20;
+    return score;
+  }
+
+  /** Lists cameras with scores, best first. Labels need camera permission, so call after getUserMedia. */
+  async rankCameras() {
+    const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+    return devices.map((d) => ({ id: d.deviceId, label: d.label || '(no name)', score: this.scoreCamera(d.label) }))
+      .sort((a, b) => b.score - a.score);
+  }
+
+  async startCamera() {
+    const c = this.cfg.camera;
+    const facingMode = c.facing === 'back' ? 'environment' : 'user';
+    const constraints = (deviceId) => ({
+      audio: false,
+      video: {
+        ...(deviceId ? { deviceId: { exact: deviceId } } : (c.facing ? { facingMode } : {})),
+        width: { ideal: c.width }, height: { ideal: c.height }, frameRate: { ideal: c.frameRate },
+      },
+    });
+    try {
+      // Open any camera first (this grants permission and reveals camera names) ...
+      let stream = await navigator.mediaDevices.getUserMedia(constraints());
+      // ... then switch to the best-scoring camera if it isn't the one we got.
+      this.cameras = await this.rankCameras();
+      const best = this.cameras[0];
+      const current = stream.getVideoTracks()[0].getSettings().deviceId;
+      if (best && best.id && best.id !== current) {
+        stream.getTracks().forEach((t) => t.stop());
+        try {
+          stream = await navigator.mediaDevices.getUserMedia(constraints(best.id));
+        } catch (err) {
+          console.warn(`[camera] could not open "${best.label}", using default`, err);
+          stream = await navigator.mediaDevices.getUserMedia(constraints());
+        }
+      }
+      console.info('[camera] available:', this.cameras.map((x) => `${x.label} (${x.score})`).join(', '));
+      this.stream = stream;
+      const track = stream.getVideoTracks()[0];
+      this.cameraId = track.getSettings().deviceId;
+      track.addEventListener('ended', () => this.restartCamera());
+      this.video.srcObject = stream;
+      await this.video.play();
+      this.lastFrameAt = performance.now();
+      const s = track.getSettings();
+      this.cameraName = track.label;
+      this.setStatus(`camera: ${track.label} ${s.width}x${s.height}@${Math.round(s.frameRate || 0)}`);
+      this.watchDevices();
+    } catch (err) {
+      this.setStatus(`camera error: ${err.name || err}`);
+      console.error('[camera]', err);
+      setTimeout(() => this.restartCamera(), c.restartDelayMs);
+    }
+  }
+
+  /** Switches cameras when a better one is plugged in (or the current one disappears). */
+  watchDevices() {
+    if (this.watchingDevices || !this.cfg.camera.switchOnPlug) return;
+    this.watchingDevices = true;
+    navigator.mediaDevices.addEventListener('devicechange', async () => {
+      const ranked = await this.rankCameras();
+      this.cameras = ranked;
+      const best = ranked[0];
+      const cur = ranked.find((x) => x.id === this.cameraId);
+      if (best && (!cur || best.score > cur.score)) {
+        this.setStatus(`switching camera to ${best.label}…`);
+        this.restartCamera();
+      }
+    });
+  }
+
+  restartCamera() {
+    if (this.restarting) return;
+    this.restarting = true;
+    try { this.stream?.getTracks().forEach((t) => t.stop()); } catch {}
+    this.stream = null;
+    setTimeout(async () => {
+      await this.startCamera();
+      this.restarting = false;
+    }, this.cfg.camera.restartDelayMs);
+  }
+
+  // ── detector ──────────────────────────────────────────────────────────────
+  //  Preferred: two workers (pose, hand) that each run at their own pace, so the
+  //  pose signal never waits for the hand model. Fallbacks: one worker running
+  //  both models, then the main thread.
+  async startDetector() {
+    const v = this.cfg.vision;
+    const baseUrl = new URL('..', import.meta.url).href;
+    this.slots = [];
+    if (v.useWorker && typeof OffscreenCanvas !== 'undefined') {
+      const layouts = v.parallelWorkers !== false ? [[['pose'], ['hand']], [['pose', 'hand']]] : [[['pose', 'hand']]];
+      for (const layout of layouts) {
+        try {
+          const slots = await Promise.all(layout.map((tasks) => this.startWorker(baseUrl, tasks)));
+          this.slots = slots;
+          this.delegates = Object.assign({}, ...slots.map((x) => x.delegates));
+          this.mode = slots.length > 1 ? 'workers x2' : 'worker';
+          this.setStatus(`MediaPipe ready (${this.mode}, ${JSON.stringify(this.delegates)})`);
+          return;
+        } catch (err) {
+          console.warn(`[vision] worker layout ${JSON.stringify(layout)} failed:`, err);
+        }
+      }
+    }
+    try {
+      this.setStatus('loading MediaPipe (main thread)…');
+      const { createDetectors } = await import('./vision-core.js');
+      const det = await createDetectors(v, baseUrl, (text) => this.setStatus(`MediaPipe (main): ${text}`));
+      this.slots = [{ tasks: ['pose', 'hand'], main: det, pending: false, lastSent: 0 }];
+      this.delegates = det.delegates;
+      this.mode = 'main';
+      this.setStatus(`MediaPipe ready (main thread, ${JSON.stringify(this.delegates)})`);
+    } catch (err) {
+      this.mode = 'failed';
+      this.setStatus(`MediaPipe failed: ${err.message || err}`);
+      console.error('[vision]', err);
+    }
+  }
+
+  startWorker(baseUrl, tasks) {
+    this.setStatus(`loading MediaPipe (${tasks.join('+')})…`);
+    return new Promise((resolve, reject) => {
+      const w = new Worker(new URL('./vision-worker.js', import.meta.url), { type: 'module' });
+      const slot = { tasks, worker: w, pending: false, lastSent: 0 };
+      const timeout = setTimeout(() => { w.terminate(); reject(new Error('worker init timeout')); }, 45000);
+      w.onerror = (e) => { clearTimeout(timeout); w.terminate(); reject(new Error(e.message || 'worker error')); };
+      w.onmessage = (e) => {
+        const m = e.data;
+        if (m.type === 'ready') {
+          clearTimeout(timeout);
+          slot.delegates = m.delegates;
+          w.onerror = (err) => console.error('[vision worker]', err);
+          resolve(slot);
+        } else if (m.type === 'stage') {
+          this.setStatus(`MediaPipe (${tasks.join('+')}): ${m.text}`);
+        } else if (m.type === 'error') {
+          clearTimeout(timeout);
+          w.terminate();
+          reject(new Error(m.message));
+        } else if (m.type === 'result') {
+          slot.pending = false;
+          this.onSlotResult(slot, m);
+        } else if (m.type === 'frameError') {
+          slot.pending = false;
+          console.warn('[vision worker] frame error', m.message);
+        }
+      };
+      w.postMessage({ type: 'init', config: this.cfg.vision, baseUrl, tasks });
+    });
+  }
+
+  pump() {
+    const minGap = 1000 / this.cfg.vision.maxFps;
+    const onFrame = () => {
+      schedule();
+      this.lastFrameAt = performance.now();
+      const v = this.video;
+      if (!v.videoWidth || this.mode === 'starting' || this.mode === 'failed') return;
+      const w = v.videoWidth, h = v.videoHeight;
+      for (const slot of this.slots) {
+        const now = performance.now();
+        const gap = slot.tasks.length === 1 && slot.tasks[0] === 'hand' ? 1000 / (this.cfg.vision.handMaxFps || this.cfg.vision.maxFps) : minGap;
+        if (slot.pending || now - slot.lastSent < gap - 2) continue;
+        slot.lastSent = now;
+        slot.pending = true;
+        if (slot.main) {
+          try {
+            const r = slot.main.detect(v, now);
+            slot.pending = false;
+            this.onSlotResult(slot, { timestamp: now, w, h, ...r });
+          } catch (err) { slot.pending = false; console.warn('[vision] frame failed', err); }
+        } else {
+          createImageBitmap(v).then((bitmap) => {
+            slot.worker.postMessage({ type: 'frame', bitmap, timestamp: now, w, h }, [bitmap]);
+          }).catch((err) => { slot.pending = false; console.warn('[vision] frame failed', err); });
+        }
+      }
+    };
+    const schedule = () => {
+      if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) this.video.requestVideoFrameCallback(onFrame);
+      else setTimeout(onFrame, 1000 / this.cfg.camera.frameRate);
+    };
+    schedule();
+  }
+
+  /** Hand-only results are kept; pose results drive the analysis, joined with recent hands. */
+  onSlotResult(slot, m) {
+    const hasPose = slot.tasks.includes('pose');
+    const hasHand = slot.tasks.includes('hand');
+    if (hasHand) {
+      this.lastHands = { hands: m.hands, ts: m.timestamp };
+      this.handMs += ((m.handMs ?? 0) - this.handMs) * 0.2;
+    }
+    if (!hasPose) return;
+    let hands = m.hands;
+    if (!hasHand) {
+      const lh = this.lastHands;
+      hands = lh && Math.abs(m.timestamp - lh.ts) <= this.cfg.vision.handMaxAgeMs ? lh.hands : [];
+    }
+    this.onResult({ ...m, hands, ms: m.poseMs ?? m.ms });
+  }
+
+  // ── analysis ──────────────────────────────────────────────────────────────
+  onResult(r) {
+    const now = performance.now();
+    if (this.lastResultAt) this.detFps += ((1000 / Math.max(1, now - this.lastResultAt)) - this.detFps) * 0.1;
+    this.lastResultAt = now;
+    this.detMs += (r.ms - this.detMs) * 0.2;
+    this.result = r;
+    const m = this.measure(r);
+    this.person = m;
+    this.update(m, now);
+    this.updateSignals(m, now);
+  }
+
+  /** Picks the nearest person and measures their normalised hand distance. */
+  measure({ poses, hands, w, h }) {
+    const g = this.g;
+    const P = (a, i) => ({ x: a[i * 4] * w, y: a[i * 4 + 1] * h, v: a[i * 4 + 3] });
+    // nearest person = widest shoulders in pixels
+    let best = null;
+    poses.forEach((p, idx) => {
+      const ls = P(p, L_SHOULDER), rs = P(p, R_SHOULDER);
+      const sw = Math.hypot(ls.x - rs.x, ls.y - rs.y);
+      if (!best || sw > best.sw) best = { idx, sw, pose: p };
+    });
+    if (!best || best.sw / w < g.minShoulderWidth) return { found: false, people: poses.length };
+
+    const p = best.pose, sw = best.sw;
+    const shoulderY = (P(p, L_SHOULDER).y + P(p, R_SHOULDER).y) / 2;
+    const lw = P(p, L_WRIST), rw = P(p, R_WRIST);
+    const avg = (...pts) => ({ x: pts.reduce((s, q) => s + q.x, 0) / pts.length, y: pts.reduce((s, q) => s + q.y, 0) / pts.length });
+    // While armed, accept wrists even if they leave the frame: opening the arms wide near the
+    // camera pushes the wrists out of view, and Pose still estimates where they are.
+    const minVis = this.phase === 'ARMED' || this.phase === 'SEPARATING' ? 0 : g.minWristVisibility;
+    const wristsOk = lw.v >= minVis && rw.v >= minVis;
+    const posePalmL = avg(lw, P(p, L_PINKY), P(p, L_INDEX));
+    const posePalmR = avg(rw, P(p, R_PINKY), P(p, R_INDEX));
+
+    // assign detected hands to this person by proximity to either pose wrist
+    const matched = [];
+    for (const hnd of hands) {
+      const palm = avg(...PALM.map((i) => ({ x: hnd[i * 3] * w, y: hnd[i * 3 + 1] * h })));
+      const wr = { x: hnd[0] * w, y: hnd[1] * h };
+      const dist = Math.min(Math.hypot(wr.x - lw.x, wr.y - lw.y), Math.hypot(wr.x - rw.x, wr.y - rw.y));
+      if (dist < g.handMatchRadius * sw) matched.push({ palm, dist, wr });
+    }
+    matched.sort((a, b) => a.dist - b.dist);
+
+    let d = null, source = 'none', a = null, b = null;
+    if (matched.length >= 2) {
+      a = matched[0].palm; b = matched[1].palm;
+      d = Math.hypot(a.x - b.x, a.y - b.y);
+      source = 'hands';
+    } else if (wristsOk) {
+      // Hand Landmarker often sees one blob when palms touch: fall back to pose wrists.
+      a = posePalmL; b = posePalmR;
+      d = Math.hypot(a.x - b.x, a.y - b.y);
+      source = matched.length === 1 ? 'pose+1hand' : 'pose';
+    }
+    const mid = a ? { x: (a.x + b.x) / 2 / w, y: (a.y + b.y) / 2 / h } : null;
+    // ── interactive-mode signals ──
+    // Each hand: a detected hand near the wrist (most reliable), else the pose palm if the
+    // wrist is visible. A wrist Pose can't see is usually hanging below the frame → "down",
+    // unless its estimate is out at the side and high (arms opened wide close to the camera).
+    const I = this.cfg.interactive || {};
+    const lsx = P(p, L_SHOULDER).x, rsx = P(p, R_SHOULDER).x;
+    const handAt = (wrist, posePalm) => {
+      let best = null;
+      for (const mm of matched) {
+        const dd = Math.hypot(mm.wr.x - wrist.x, mm.wr.y - wrist.y);
+        if (!best || dd < best.dd) best = { dd, mm };
+      }
+      if (best && best.dd < g.handMatchRadius * sw * 0.7) return { ...best.mm.palm, src: 'hand', rel: (best.mm.palm.y - shoulderY) / sw };
+      if (wrist.v >= (I.wristVisibility ?? 0.5)) return { ...posePalm, src: 'pose', rel: (posePalm.y - shoulderY) / sw };
+      const rel = (wrist.y - shoulderY) / sw;
+      const outSide = wrist.x < 0 || wrist.x > w;
+      if (outSide && rel < (I.chestLine ?? 0.5) && wrist.y < h) return { ...posePalm, src: 'guess', rel };
+      return { x: wrist.x, y: wrist.y, src: 'none', rel: Infinity };
+    };
+    const hl = handAt(lw, posePalmL), hr = handAt(rw, posePalmR);
+    let dnI = null, iSrc = 'none';
+    if (matched.length >= 2) { dnI = d / sw; iSrc = 'hands'; }
+    else if (hl.src !== 'none' && hr.src !== 'none') { dnI = Math.hypot(hl.x - hr.x, hl.y - hr.y) / sw; iSrc = hl.src + '+' + hr.src; }
+    if (matched.length === 1 && (dnI == null || dnI < 1.0)) {
+      // Palms pressed together often show up as ONE hand: if it sits between the shoulders
+      // and the pose wrists agree they're close (or one wrist is lost), call it joined.
+      const pm = matched[0].palm, minX = Math.min(lsx, rsx) - 0.25 * sw, maxX = Math.max(lsx, rsx) + 0.25 * sw;
+      const wristGap = Math.hypot(lw.x - rw.x, lw.y - rw.y) / sw;
+      // both pose wrists must be near the blob: one raised hand with the other one down is NOT joined
+      const near = (q) => Math.hypot(q.x - pm.x, q.y - pm.y) / sw < 0.6;
+      if (pm.x > minX && pm.x < maxX && wristGap < 0.8 && near(lw) && near(rw)) { dnI = Math.min(dnI ?? 0.3, 0.3); iSrc = 'one-blob'; }
+    }
+    // Crossing: a hand past the body's centre line toward the other side (pose labels are the
+    // person's own left/right; dirL points from the right shoulder to the left one in the image).
+    const midX = (lsx + rsx) / 2, dirL = Math.sign(lsx - rsx) || 1, cross = (I.crossLine ?? 0.2) * sw;
+    const crossR = hr.src !== 'none' && (hr.x - midX) * dirL > cross;   // right hand on the left side
+    const crossL = hl.src !== 'none' && (midX - hl.x) * dirL > cross;   // left hand on the right side
+    return {
+      hl, hr, dnI, iSrc, crossR, crossL, midX, dirL,
+      relHigh: Math.min(hl.rel, hr.rel), relLow: Math.max(hl.rel, hr.rel),
+      found: true, people: poses.length, idx: best.idx, sw, swNorm: sw / w,
+      dn: d == null ? null : d / sw, source, handsMatched: matched.length,
+      a, b, mid, lw, rw, wristsOk,
+    };
+  }
+
+  /** Continuous signals for the interactive mode (read by main.js every frame). */
+  updateSignals(m, now) {
+    const I = this.cfg.interactive, s = this.sig;
+    const dt = s.t ? Math.max(0.005, Math.min(0.2, (now - s.t) / 1000)) : 1 / 30; s.t = now;
+    if (m.found) s.lastSeen = now;
+    s.present = now - (s.lastSeen ?? -1e9) < I.lostMs;
+    const since = (flag, key) => { if (flag) s[key] ??= now; else s[key] = null; };
+    if (!m.found && now - (s.lastSeen ?? -1e9) < I.dropoutMs) return; // brief detection dropout: keep the last signals
+    if (!m.found) {
+      s.together = s.apart = s.raised = s.aboveChest = false; s.dn = null; s.cand = null; s.turn = null; s.oneHand = null; s.track = []; s.joinedNow = false; if (!s.present) s.hand = null;
+      if (!s.present) s.down = true;
+      since(false, 'raisedTogetherSince'); since(false, 'apartSince'); since(s.down, 'downSince');
+      return;
+    }
+    // light smoothing of the hand gap, never stale: lost → null at once
+    const k = 1 - Math.exp(-(dt * 1000) / I.smoothingMs);
+    if (m.dnI == null) { if (now - (s.gapSeen ?? -1e9) > I.dropoutMs) s.dn = null; }
+    else { s.gapSeen = now; s.dn = s.dn == null ? m.dnI : s.dn + (m.dnI - s.dn) * k; }
+    s.src = m.iSrc;
+    // vertical speed of the lower hand (shoulder widths / s, + = moving down)
+    const low = Number.isFinite(m.relLow) ? m.relLow : null;
+    s.fall = low != null && s.prevLow != null ? s.fall + ((low - s.prevLow) / dt - s.fall) * Math.min(1, dt / 0.12) : 0;
+    s.prevLow = low;
+    s.relHigh = m.relHigh; s.relLow = m.relLow;
+    const dn = s.dn;
+    // joined: enter below joinThreshold, leave above 1.4× (hysteresis)
+    if (dn == null) s.together = false;
+    else if (dn < I.joinThreshold) s.together = true;
+    else if (dn > I.joinThreshold * 1.4) s.together = false;
+    s.raised = m.relLow < I.raiseLine;
+    s.aboveChest = m.relLow < I.chestLine;
+    // apart counts only with both hands up, not sinking: lowering the arms also spreads them
+    const apartNow = dn != null && dn > I.apartThreshold && s.aboveChest && s.fall < I.maxFallSpeed;
+    since(apartNow, 'apartSince');
+    s.apart = s.apartSince != null && now - s.apartSince >= I.apartHoldMs;
+    s.down = m.relHigh > I.downLine || (m.hl.src === 'none' && m.hr.src === 'none');
+    since(s.raised && s.together, 'raisedTogetherSince');
+    since(s.down, 'downSince');
+    // open / closed for the drone, at any height. Between the two thresholds nothing changes,
+    // and a new state must hold for holdMs, so quick or jerky movements don't flip it back and forth.
+    const raw = dn == null ? null : dn < I.joinThreshold ? 'closed' : dn > I.apartThreshold ? 'open' : null;
+    if (raw !== s.cand) { s.cand = raw; s.candSince = now; }
+    const heldRaw = raw && now - s.candSince >= (raw === 'open' ? I.openHoldMs : I.closeHoldMs);
+    if (heldRaw && raw !== s.hand) s.hand = raw;
+    // swipe: one hand down, the other one moves sideways quickly → a full turn that way.
+    // Position is measured from the body's centre in shoulder widths, + = toward the person's left.
+    const up = (hh) => hh.src !== 'none' && hh.rel < I.downLine;
+    const upL = up(m.hl), upR = up(m.hr);
+    const one = upL !== upR ? (upL ? 'L' : 'R') : null;
+    if (one !== s.oneHand) { s.oneHand = one; s.track = []; }
+    if (one) {
+      const hh = one === 'L' ? m.hl : m.hr;
+      const u = ((hh.x - m.midX) * m.dirL) / m.sw;
+      s.track.push({ t: now, u });
+      while (s.track.length && now - s.track[0].t > I.swipeWindowMs) s.track.shift();
+      let lo = s.track[0], hi = s.track[0];
+      for (const q of s.track) { if (q.u < lo.u) lo = q; if (q.u > hi.u) hi = q; }
+      // moved far enough within the window, in time order (oldest extreme → now)
+      if (u - lo.u > I.swipeDistance && lo.t < now) { s.swipe = { dir: 'left', at: now }; s.track = []; }
+      else if (hi.u - u > I.swipeDistance && hi.t < now) { s.swipe = { dir: 'right', at: now }; s.track = []; }
+    }
+    s.joinedNow = heldRaw && raw === 'closed';           // palms together right now → face the front
+  }
+
+  update(m, now) {
+    const g = this.g;
+    const dt = this.lastT ? Math.min(0.2, (now - this.lastT) / 1000) : 1 / 30;
+    this.lastT = now;
+
+    if (!m.found || m.dn == null) {
+      this.dnRaw = null;
+      // Hands vanished right after starting to separate: they opened out of view → trigger.
+      if (!this.busy && this.phase === 'SEPARATING' && this.dn != null && this.dn > g.togetherThreshold) {
+        this.check(Math.max(this.dn, g.apartThreshold + 0.01), now, m, true);
+        this.pushHistory(now, null);
+        return;
+      }
+      if (now - this.lastSeen > g.lostTrackingMs) {
+        this.dn = null;
+        if (!this.busy) { this.setPhase(m.found ? 'IDLE' : 'NO_PERSON'); this.setArmed(false); }
+      }
+      this.pushHistory(now, null);
+      return;
+    }
+    this.lastSeen = now;
+    this.dnRaw = m.dn;
+    const alpha = 1 - Math.exp(-(dt * 1000) / g.smoothingMs);
+    this.dn = this.dn == null ? m.dn : this.dn + (m.dn - this.dn) * alpha;
+    const dn = this.dn;
+    this.pushHistory(now, dn);
+
+    if (this.busy) return;
+    if (dn < g.togetherThreshold) this.lastTogether = { t: now, dn, origin: m.mid };
+
+    switch (this.phase) {
+      case 'NO_PERSON':
+      case 'IDLE':
+        this.setArmed(false);
+        if (dn < g.togetherThreshold) { this.togetherSince = now; this.setPhase('TOGETHER'); }
+        break;
+      case 'TOGETHER':
+        if (dn >= g.togetherThreshold) this.setPhase('IDLE');
+        else if (now - this.togetherSince >= g.togetherHoldMs) { this.setPhase('ARMED'); this.setArmed(true); }
+        break;
+      case 'ARMED':
+        if (dn >= g.togetherThreshold) { this.leftAt = now; this.setPhase('SEPARATING'); this.check(dn, now, m); }
+        break;
+      case 'SEPARATING':
+        this.check(dn, now, m);
+        break;
+    }
+  }
+
+  check(dn, now, m, lostView = false) {
+    const g = this.g;
+    if (dn < g.togetherThreshold) { this.setPhase('ARMED'); return; }
+    if (dn > g.apartThreshold) {
+      // average separation speed since the hands were last together
+      const lt = this.lastTogether || { t: this.leftAt, dn: g.togetherThreshold, origin: m.mid };
+      // speed from real measurements only (a lost view uses the last measured dn)
+      const speed = ((lostView ? this.dn : dn) - lt.dn) / Math.max(0.03, ((lostView ? this.lastSeen : now) - lt.t) / 1000);
+      const strength = clamp01((speed - g.speedForMinBurst) / (g.speedForMaxBurst - g.speedForMinBurst));
+      const o = lt.origin || m?.mid || { x: 0.5, y: 0.6 };
+      const origin = { x: this.cfg.camera.mirror ? 1 - o.x : o.x, y: o.y };
+      this.lastTrigger = { t: now, speed, strength };
+      this.setPhase('IDLE');
+      this.setArmed(false);
+      this.dispatchEvent(new CustomEvent('trigger', { detail: { strength, speed, origin } }));
+      return;
+    }
+    if (now - this.leftAt > g.separationWindowMs) { this.setPhase('IDLE'); this.setArmed(false); }
+  }
+
+  setPhase(p) { this.phase = p; }
+  setArmed(a) {
+    if (a === this.armed) return;
+    this.armed = a;
+    this.dispatchEvent(new CustomEvent('armed', { detail: { armed: a } }));
+  }
+  setStatus(text) {
+    this.status = text;
+    console.info('[gesture]', text);
+    this.dispatchEvent(new CustomEvent('status', { detail: { text } }));
+  }
+  pushHistory(t, dn) {
+    this.history.push({ t, dn });
+    while (this.history.length && t - this.history[0].t > 6000) this.history.shift();
+  }
+}
+
+function clamp01(x) { return Math.max(0, Math.min(1, x)); }
