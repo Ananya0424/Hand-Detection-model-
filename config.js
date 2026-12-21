@@ -20,6 +20,13 @@ export default {
     apartThreshold: 1.1,     // palms farther than this = open (in between: no change)
     openHoldMs: 200,         // hands must stay open this long before the drone opens
     closeHoldMs: 150,        // hands must stay closed this long before the drone closes
+    blobCenter: 0.45,        // ONE detected hand this close to the body's centre = palms together ...
+    blobHoldMs: 300,         // ... held still this long ...
+    blobAfterSwipeMs: 1500,  // ... and not right after a swipe
+    blobMaxSpeed: 0.8,       // ... and moving slower than this (net, shoulder widths/s); a moving lone hand is a swipe
+    poseAfterHandMs: 1500,   // ... and only if no hand was detected for this long
+    poseOnlyVisibility: 0.75,// with no hands detected, use body wrists only if they are this clearly visible
+    elbowUpLine: 0.35,       // other arm's elbow above this (raised, out to the side) = arms open
     lostMs: 3000,            // nobody seen this long → drone rebuilds
     dropoutMs: 300,          // ride over detection gaps shorter than this
     smoothingMs: 60,         // smoothing of the hand gap
@@ -27,10 +34,11 @@ export default {
     chestLine: 0.5,          // (used only to accept wrists that leave the frame at the sides)
     // Turning (only with the drone open; it opens first if needed): keep one hand down and
     // swipe the other one sideways → one full 360° turn in that direction.
-    swipeDistance: 0.6,      // how far the hand must move sideways (shoulder widths) ...
-    swipeWindowMs: 700,      // ... within this time
+    swipeDistance: 0.8,      // how far the hand must move sideways (shoulder widths) ...
+    swipeWindowMs: 600,      // ... within this time
     spinDuration: 1.4,       // seconds for one full turn
-    spinCooldownMs: 500,     // pause after a turn before the next swipe counts
+    spinCooldownMs: 400,     // pause after a turn before the next swipe counts
+    reverseCooldownMs: 1500, // a swipe the OTHER way waits this long after a turn (bringing the hand back)
     homeTime: 0.3,           // how quickly it turns back to the front when the hands join
     bobAmplitude: 0.15,      // up/down movement (drone sizes)
     bobPeriod: 2.8,          // seconds per up/down cycle

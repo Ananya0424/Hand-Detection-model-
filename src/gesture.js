@@ -8,6 +8,7 @@
 // Pose landmark indices
 const L_SHOULDER = 11, R_SHOULDER = 12, L_WRIST = 15, R_WRIST = 16;
 const L_PINKY = 17, R_PINKY = 18, L_INDEX = 19, R_INDEX = 20;
+const L_ELBOW = 13, R_ELBOW = 14;
 // Hand landmark indices used for the palm centre
 const PALM = [0, 5, 9, 13, 17];
 
@@ -406,8 +407,38 @@ export class GestureInput extends EventTarget {
     const midX = (lsx + rsx) / 2, dirL = Math.sign(lsx - rsx) || 1, cross = (I.crossLine ?? 0.2) * sw;
     const crossR = hr.src !== 'none' && (hr.x - midX) * dirL > cross;   // right hand on the left side
     const crossL = hl.src !== 'none' && (midX - hl.x) * dirL > cross;   // left hand on the right side
+    // ── hand-detector-first reading (pose wrists are unreliable when the person is close) ──
+    const nose = P(p, 0);
+    const det = [];
+    for (const hnd of hands) {
+      const palm = avg(...PALM.map((i) => ({ x: hnd[i * 3] * w, y: hnd[i * 3 + 1] * h })));
+      const inBody = Math.abs(palm.x - midX) < 2.5 * sw && (nose.v < 0.5 || palm.y > nose.y - 1.2 * sw);
+      if (inBody) det.push(palm);
+    }
+    let single = null;
+    if (det.length) this.lastHandAt = performance.now();
+    if (det.length >= 2) {
+      dnI = Math.hypot(det[0].x - det[1].x, det[0].y - det[1].y) / sw; iSrc = 'hands';
+    } else if (det.length === 1) {
+      const pp = det[0], off = ((pp.x - midX) * dirL) / sw;          // + = toward the person's left
+      // the other arm raised and out to the side (its hand may be outside the frame) → arms open
+      const otherElbow = off > 0 ? P(p, R_ELBOW) : P(p, L_ELBOW);
+      const otherSh = off > 0 ? P(p, R_SHOULDER) : P(p, L_SHOULDER);
+      const otherOut = otherElbow.v > 0.6 && (otherElbow.y - shoulderY) / sw < (I.elbowUpLine ?? 0.35)
+        && Math.abs(otherElbow.x - midX) > Math.abs(otherSh.x - midX) + 0.3 * sw;
+      if (otherOut && Math.abs(off) > 0.5) { dnI = 2.0; iSrc = 'hand+elbow'; }
+      else {
+        single = { x: pp.x, y: pp.y, u: off };
+        if (Math.abs(off) < (I.blobCenter ?? 0.45)) { dnI = 0.3; iSrc = 'one-blob'; }  // palms together look like one hand
+        else { dnI = null; iSrc = 'one-hand'; }
+      }
+    } else if (performance.now() - (this.lastHandAt ?? -1e9) > (I.poseAfterHandMs ?? 1500)
+      && lw.v >= (I.poseOnlyVisibility ?? 0.75) && rw.v >= (I.poseOnlyVisibility ?? 0.75)) {
+      dnI = Math.hypot(posePalmL.x - posePalmR.x, posePalmL.y - posePalmR.y) / sw; iSrc = 'pose';
+    } else { dnI = null; iSrc = 'none'; }
+
     return {
-      hl, hr, dnI, iSrc, crossR, crossL, midX, dirL,
+      hl, hr, dnI, iSrc, crossR, crossL, midX, dirL, single,
       relHigh: Math.min(hl.rel, hr.rel), relLow: Math.max(hl.rel, hr.rel),
       found: true, people: poses.length, idx: best.idx, sw, swNorm: sw / w,
       dn: d == null ? null : d / sw, source, handsMatched: matched.length,
@@ -431,7 +462,9 @@ export class GestureInput extends EventTarget {
     }
     // light smoothing of the hand gap, never stale: lost → null at once
     const k = 1 - Math.exp(-(dt * 1000) / I.smoothingMs);
-    if (m.dnI == null) { if (now - (s.gapSeen ?? -1e9) > I.dropoutMs) s.dn = null; }
+    const lone = m.iSrc === 'one-blob' || m.iSrc === 'one-hand';   // a single detected hand: no real gap
+    if (lone) s.dn = null;
+    else if (m.dnI == null) { if (now - (s.gapSeen ?? -1e9) > I.dropoutMs) s.dn = null; }
     else { s.gapSeen = now; s.dn = s.dn == null ? m.dnI : s.dn + (m.dnI - s.dn) * k; }
     s.src = m.iSrc;
     // vertical speed of the lower hand (shoulder widths / s, + = moving down)
@@ -455,19 +488,25 @@ export class GestureInput extends EventTarget {
     since(s.down, 'downSince');
     // open / closed for the drone, at any height. Between the two thresholds nothing changes,
     // and a new state must hold for holdMs, so quick or jerky movements don't flip it back and forth.
-    const raw = dn == null ? null : dn < I.joinThreshold ? 'closed' : dn > I.apartThreshold ? 'open' : null;
-    if (raw !== s.cand) { s.cand = raw; s.candSince = now; }
-    const heldRaw = raw && now - s.candSince >= (raw === 'open' ? I.openHoldMs : I.closeHoldMs);
-    if (heldRaw && raw !== s.hand) s.hand = raw;
+    let raw = m.iSrc === 'one-blob' ? 'closed' : dn == null ? null : dn < I.joinThreshold ? 'closed' : dn > I.apartThreshold ? 'open' : null;
+    // single-hand speed (shoulder widths / s): a moving lone hand is a swipe, not joined palms
+    const single = m.single;
+    // net movement over the last ~0.4 s (frame-to-frame jitter of the detector cancels out)
+    s.singleHist = single ? (s.singleHist || []).concat({ t: now, u: single.u }).filter((q) => now - q.t <= 400) : [];
+    const h0 = s.singleHist[0];
+    s.singleSpeed = h0 && now - h0.t >= 150 ? Math.abs(single.u - h0.u) / ((now - h0.t) / 1000) : 0;
+    if (m.iSrc === 'one-blob' && (s.singleSpeed > I.blobMaxSpeed || now - (s.swipe ? s.swipe.at : -1e9) < I.blobAfterSwipeMs)) raw = null;
+    // unknown frames don't restart the timer; only the opposite state does (or a long gap)
+    if (raw) { s.rawAt = now; if (raw !== s.cand) { s.cand = raw; s.candSince = now; s.candBlob = m.iSrc === 'one-blob'; } }
+    else if (now - (s.rawAt ?? -1e9) > I.dropoutMs) s.cand = null;
+    const heldRaw = s.cand && now - s.candSince >= (s.cand === 'open' ? I.openHoldMs : s.candBlob ? I.blobHoldMs : I.closeHoldMs);
+    if (heldRaw && s.cand !== s.hand) s.hand = s.cand;
     // swipe: one hand down, the other one moves sideways quickly → a full turn that way.
     // Position is measured from the body's centre in shoulder widths, + = toward the person's left.
-    const up = (hh) => hh.src !== 'none' && hh.rel < I.downLine;
-    const upL = up(m.hl), upR = up(m.hr);
-    const one = upL !== upR ? (upL ? 'L' : 'R') : null;
+    const one = single ? 'single' : null;
     if (one !== s.oneHand) { s.oneHand = one; s.track = []; }
     if (one) {
-      const hh = one === 'L' ? m.hl : m.hr;
-      const u = ((hh.x - m.midX) * m.dirL) / m.sw;
+      const u = single.u;
       s.track.push({ t: now, u });
       while (s.track.length && now - s.track[0].t > I.swipeWindowMs) s.track.shift();
       let lo = s.track[0], hi = s.track[0];
@@ -476,7 +515,7 @@ export class GestureInput extends EventTarget {
       if (u - lo.u > I.swipeDistance && lo.t < now) { s.swipe = { dir: 'left', at: now }; s.track = []; }
       else if (hi.u - u > I.swipeDistance && hi.t < now) { s.swipe = { dir: 'right', at: now }; s.track = []; }
     }
-    s.joinedNow = heldRaw && raw === 'closed';           // palms together right now → face the front
+    s.joinedNow = heldRaw && s.cand === 'closed';           // palms together right now → face the front
   }
 
   update(m, now) {

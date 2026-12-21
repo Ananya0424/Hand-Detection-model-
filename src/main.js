@@ -617,7 +617,10 @@ function updateInteractive(dt) {
 
 // one full turn; the drone opens first if it is closed (turning always happens open)
 function startSpin(dir) {
-  if (ia.spin || performance.now() < (ia.spinUntil || 0)) return;
+  const now = performance.now(), d = dir === 'left' ? -1 : 1;
+  if (ia.spin || now < (ia.spinUntil || 0)) return;
+  if (!ia.manual && d !== ia.lastSpinDir && now < (ia.spinUntil || 0) - IA.spinCooldownMs + IA.reverseCooldownMs) return; // hand coming back
+  ia.lastSpinDir = d;
   setTarget('exploded');
   ia.spin = { from: yaw, t: 0, dir: dir === 'left' ? -1 : 1 };
 }
