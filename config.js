@@ -32,13 +32,17 @@ export default {
     smoothingMs: 60,         // smoothing of the hand gap
     wristVisibility: 0.5,    // pose wrists below this visibility count as not seen
     chestLine: 0.5,          // (used only to accept wrists that leave the frame at the sides)
-    // Turning (only with the drone open; it opens first if needed): keep one hand down and
-    // swipe the other one sideways → one full 360° turn in that direction.
-    swipeDistance: 0.8,      // how far the hand must move sideways (shoulder widths) ...
-    swipeWindowMs: 600,      // ... within this time
+    // Turning (only with the drone open; it opens first if needed): keep one hand down and move the
+    // other hand out to your left or right side → one full 360° turn that way. Bring the hand back
+    // toward the middle before the next turn. Distances in shoulder widths from the body's centre.
+    turnZone: 0.9,           // hand farther out than this = "out to the side" → turn
+    turnRearm: 0.6,          // hand back within this = ready for the next turn
+    swipeGapMs: 400,         // the hand may be lost this long (motion blur) without losing track
+    lowHandGap: 0.8,         // with both hands seen, one this much lower counts as 'down'
+    handsOnlyMs: 2000,       // keep using hands this long after the body was lost
     spinDuration: 1.4,       // seconds for one full turn
     spinCooldownMs: 400,     // pause after a turn before the next swipe counts
-    reverseCooldownMs: 1500, // a swipe the OTHER way waits this long after a turn (bringing the hand back)
+    reverseCooldownMs: 0,    // (not needed with position turning)
     homeTime: 0.3,           // how quickly it turns back to the front when the hands join
     bobAmplitude: 0.15,      // up/down movement (drone sizes)
     bobPeriod: 2.8,          // seconds per up/down cycle
@@ -110,7 +114,7 @@ export default {
     parallelWorkers: true,   // pose and hand models in separate workers, each at its own pace (faster)
     handMaxAgeMs: 160,       // combine a pose frame with hand results at most this old
     handDelegate: 'CPU',     // hands on CPU so pose has the GPU to itself ('GPU' to share it)
-    handMaxFps: 12,          // hand model rate (pose is the main signal; hands refine it)
+    handMaxFps: 25,          // hand model rate (pose is the main signal; hands refine it)
     delegate: 'GPU',         // 'GPU' or 'CPU'
     poseModel: 'models/pose_landmarker_lite.task', // or models/pose_landmarker_full.task (more accurate, slower)
     handModel: 'models/hand_landmarker.task',
@@ -120,9 +124,9 @@ export default {
     minPoseDetectionConfidence: 0.5,
     minPosePresenceConfidence: 0.5,
     minPoseTrackingConfidence: 0.5,
-    minHandDetectionConfidence: 0.45,
-    minHandPresenceConfidence: 0.45,
-    minHandTrackingConfidence: 0.45,
+    minHandDetectionConfidence: 0.3,
+    minHandPresenceConfidence: 0.3,
+    minHandTrackingConfidence: 0.3,
     maxFps: 30,              // detection rate cap
   },
 

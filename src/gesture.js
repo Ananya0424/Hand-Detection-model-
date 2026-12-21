@@ -335,7 +335,17 @@ export class GestureInput extends EventTarget {
       const sw = Math.hypot(ls.x - rs.x, ls.y - rs.y);
       if (!best || sw > best.sw) best = { idx, sw, pose: p };
     });
-    if (!best || best.sw / w < g.minShoulderWidth) return { found: false, people: poses.length };
+    if (!best || best.sw / w < g.minShoulderWidth) {
+      // body briefly lost (very close, blur) but hands visible: keep going with the last body size/position
+      const lb = this.lastBody;
+      if (hands.length && lb && performance.now() - lb.at < (this.cfg.interactive?.handsOnlyMs ?? 2000)) {
+        const r = this.readHands(hands, lb, w, h, null);
+        const none = { src: 'none', rel: Infinity };
+        return { found: true, handsOnly: true, people: poses.length, sw: lb.sw, swNorm: lb.sw / w, dn: null, source: 'hands-only',
+          handsMatched: 0, hl: none, hr: none, relHigh: Infinity, relLow: Infinity, midX: lb.midX, dirL: lb.dirL, ...r };
+      }
+      return { found: false, people: poses.length };
+    }
 
     const p = best.pose, sw = best.sw;
     const shoulderY = (P(p, L_SHOULDER).y + P(p, R_SHOULDER).y) / 2;
@@ -409,34 +419,13 @@ export class GestureInput extends EventTarget {
     const crossL = hl.src !== 'none' && (midX - hl.x) * dirL > cross;   // left hand on the right side
     // ── hand-detector-first reading (pose wrists are unreliable when the person is close) ──
     const nose = P(p, 0);
-    const det = [];
-    for (const hnd of hands) {
-      const palm = avg(...PALM.map((i) => ({ x: hnd[i * 3] * w, y: hnd[i * 3 + 1] * h })));
-      const inBody = Math.abs(palm.x - midX) < 2.5 * sw && (nose.v < 0.5 || palm.y > nose.y - 1.2 * sw);
-      if (inBody) det.push(palm);
-    }
-    let single = null;
-    if (det.length) this.lastHandAt = performance.now();
-    if (det.length >= 2) {
-      dnI = Math.hypot(det[0].x - det[1].x, det[0].y - det[1].y) / sw; iSrc = 'hands';
-    } else if (det.length === 1) {
-      const pp = det[0], off = ((pp.x - midX) * dirL) / sw;          // + = toward the person's left
-      // the other arm raised and out to the side (its hand may be outside the frame) → arms open
-      const otherElbow = off > 0 ? P(p, R_ELBOW) : P(p, L_ELBOW);
-      const otherSh = off > 0 ? P(p, R_SHOULDER) : P(p, L_SHOULDER);
-      const otherOut = otherElbow.v > 0.6 && (otherElbow.y - shoulderY) / sw < (I.elbowUpLine ?? 0.35)
-        && Math.abs(otherElbow.x - midX) > Math.abs(otherSh.x - midX) + 0.3 * sw;
-      if (otherOut && Math.abs(off) > 0.5) { dnI = 2.0; iSrc = 'hand+elbow'; }
-      else {
-        single = { x: pp.x, y: pp.y, u: off };
-        if (Math.abs(off) < (I.blobCenter ?? 0.45)) { dnI = 0.3; iSrc = 'one-blob'; }  // palms together look like one hand
-        else { dnI = null; iSrc = 'one-hand'; }
-      }
-    } else if (performance.now() - (this.lastHandAt ?? -1e9) > (I.poseAfterHandMs ?? 1500)
-      && lw.v >= (I.poseOnlyVisibility ?? 0.75) && rw.v >= (I.poseOnlyVisibility ?? 0.75)) {
-      dnI = Math.hypot(posePalmL.x - posePalmR.x, posePalmL.y - posePalmR.y) / sw; iSrc = 'pose';
-    } else { dnI = null; iSrc = 'none'; }
-
+    const body = { sw, midX, dirL, shoulderY, noseY: nose.y, noseV: nose.v, at: performance.now() };
+    this.lastBody = body;
+    let single;
+    ({ dnI, iSrc, single } = this.readHands(hands, body, w, h, {
+      elbowL: P(p, L_ELBOW), elbowR: P(p, R_ELBOW), shL: P(p, L_SHOULDER), shR: P(p, R_SHOULDER),
+      lw, rw, posePalmL, posePalmR,
+    }));
     return {
       hl, hr, dnI, iSrc, crossR, crossL, midX, dirL, single,
       relHigh: Math.min(hl.rel, hr.rel), relLow: Math.max(hl.rel, hr.rel),
@@ -444,6 +433,46 @@ export class GestureInput extends EventTarget {
       dn: d == null ? null : d / sw, source, handsMatched: matched.length,
       a, b, mid, lw, rw, wristsOk,
     };
+  }
+
+  /** Open/closed reading from the hand detector. `pose` (optional) adds the elbow and wrist fallbacks. */
+  readHands(hands, body, w, h, pose) {
+    const I = this.cfg.interactive || {};
+    const { sw, midX, dirL } = body;
+    const avg = (...pts) => ({ x: pts.reduce((a, q) => a + q.x, 0) / pts.length, y: pts.reduce((a, q) => a + q.y, 0) / pts.length });
+    const det = [];
+    for (const hnd of hands) {
+      const palm = avg(...PALM.map((i) => ({ x: hnd[i * 3] * w, y: hnd[i * 3 + 1] * h })));
+      const inBody = Math.abs(palm.x - midX) < 2.5 * sw && (body.noseV < 0.5 || palm.y > body.noseY - 3 * sw);
+      if (inBody) det.push(palm);
+    }
+    if (det.length) this.lastHandAt = performance.now();
+    const U = (pp) => ((pp.x - midX) * dirL) / sw;                    // + = toward the person's left
+    if (det.length >= 2) {
+      const [hi, lo] = det[0].y < det[1].y ? [det[0], det[1]] : [det[1], det[0]];
+      const dnI = Math.hypot(hi.x - lo.x, hi.y - lo.y) / sw;
+      // one hand clearly lower (resting) → the higher one can swipe
+      const single = (lo.y - hi.y) / sw > (I.lowHandGap ?? 0.8) ? { x: hi.x, y: hi.y, u: U(hi) } : null;
+      return { dnI, iSrc: 'hands', single };
+    }
+    if (det.length === 1) {
+      const pp = det[0], off = U(pp);
+      if (pose) {
+        // the other arm raised and out to the side (its hand may be outside the frame) → arms open
+        const otherElbow = off > 0 ? pose.elbowR : pose.elbowL, otherSh = off > 0 ? pose.shR : pose.shL;
+        const otherOut = otherElbow.v > 0.6 && (otherElbow.y - body.shoulderY) / sw < (I.elbowUpLine ?? 0.35)
+          && Math.abs(otherElbow.x - midX) > Math.abs(otherSh.x - midX) + 0.3 * sw;
+        if (otherOut && Math.abs(off) > 0.5) return { dnI: 2.0, iSrc: 'hand+elbow', single: null };
+      }
+      const single = { x: pp.x, y: pp.y, u: off };
+      if (Math.abs(off) < (I.blobCenter ?? 0.45)) return { dnI: 0.3, iSrc: 'one-blob', single }; // palms together look like one hand
+      return { dnI: null, iSrc: 'one-hand', single };
+    }
+    if (pose && performance.now() - (this.lastHandAt ?? -1e9) > (I.poseAfterHandMs ?? 1500)
+      && pose.lw.v >= (I.poseOnlyVisibility ?? 0.75) && pose.rw.v >= (I.poseOnlyVisibility ?? 0.75)) {
+      return { dnI: Math.hypot(pose.posePalmL.x - pose.posePalmR.x, pose.posePalmL.y - pose.posePalmR.y) / sw, iSrc: 'pose', single: null };
+    }
+    return { dnI: null, iSrc: 'none', single: null };
   }
 
   /** Continuous signals for the interactive mode (read by main.js every frame). */
@@ -503,18 +532,15 @@ export class GestureInput extends EventTarget {
     if (heldRaw && s.cand !== s.hand) s.hand = s.cand;
     // swipe: one hand down, the other one moves sideways quickly → a full turn that way.
     // Position is measured from the body's centre in shoulder widths, + = toward the person's left.
-    const one = single ? 'single' : null;
-    if (one !== s.oneHand) { s.oneHand = one; s.track = []; }
-    if (one) {
-      const u = single.u;
-      s.track.push({ t: now, u });
-      while (s.track.length && now - s.track[0].t > I.swipeWindowMs) s.track.shift();
-      let lo = s.track[0], hi = s.track[0];
-      for (const q of s.track) { if (q.u < lo.u) lo = q; if (q.u > hi.u) hi = q; }
-      // moved far enough within the window, in time order (oldest extreme → now)
-      if (u - lo.u > I.swipeDistance && lo.t < now) { s.swipe = { dir: 'left', at: now }; s.track = []; }
-      else if (hi.u - u > I.swipeDistance && hi.t < now) { s.swipe = { dir: 'right', at: now }; s.track = []; }
-    }
+    // turning by position: the single raised hand goes out to one side → one full turn that way.
+    // It re-arms once the hand is back near the middle (or after the hand was gone for a while).
+    if (single) {
+      if (s.oneHand !== 'single') s.turnArmed = true;     // a hand just became the single raised hand: ready
+      s.singleAt = now; s.oneHand = 'single';
+      const u = single.u;                                   // + = toward the person's left
+      if (Math.abs(u) < I.turnRearm) s.turnArmed = true;
+      else if (s.turnArmed && Math.abs(u) > I.turnZone) { s.swipe = { dir: u > 0 ? 'left' : 'right', at: now }; s.turnArmed = false; }
+    } else if (now - (s.singleAt ?? -1e9) > I.swipeGapMs) { s.oneHand = null; if (now - (s.singleAt ?? -1e9) > 1000) s.turnArmed = false; }
     s.joinedNow = heldRaw && s.cand === 'closed';           // palms together right now → face the front
   }
 

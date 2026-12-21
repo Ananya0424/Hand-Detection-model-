@@ -6,7 +6,7 @@ A hand-controlled drone for a Holobox. The drone floats in the centre, gently mo
 |---|---|
 | hands **open** (palms apart) | opens: explodes into its parts and holds |
 | hands **close** (palms together) | closes: the parts come back together |
-| **one hand down**, the other hand **swipes** toward your left / right | one full 360° turn that way (it opens first if it was closed: turning always happens open) |
+| **one hand down**, the other hand moves **out to your left / right side** | one full 360° turn that way (it opens first if it was closed: turning always happens open). Bring the hand back toward the middle before the next turn |
 | hands **join** | closes and faces the front |
 | nobody there for 3 s | rebuilds |
 
@@ -51,7 +51,7 @@ All in `config.js` → `interactive`:
 
 - **Thresholds:** `joinThreshold` / `apartThreshold` are the palm gaps (in shoulder widths) for closed and open. Between them, nothing changes.
 - **Hold times:** `openHoldMs` / `closeHoldMs` set how long a hand state must last before the drone follows. Higher values are calmer; lower values react faster.
-- **Turning:** `swipeDistance` / `swipeWindowMs` set how far (shoulder widths) and how fast the hand must swipe. `spinDuration` is the time for one full turn. `spinCooldownMs` is the pause before the next swipe counts.
+- **Turning:** `turnZone` sets how far out to the side the hand must go (shoulder widths from your body's centre). `turnRearm` sets how close to the middle it must come back before the next turn. `spinDuration` is the time for one full turn.
 - **Floating:** `bobAmplitude` / `bobPeriod` set the up/down movement. `rotationSpeed` makes it turn (0 = no turning).
 - **Nobody there:** `lostMs` sets how long before it rebuilds.
 - **Old timed show:** set `mode: 'show'` (tricks, step-by-step assembly etc., see *The show* below).
