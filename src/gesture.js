@@ -424,13 +424,13 @@ export class GestureInput extends EventTarget {
     const nose = P(p, 0);
     const body = { sw, midX, dirL, shoulderY, noseY: nose.y, noseV: nose.v, at: performance.now() };
     this.lastBody = body;
-    let single;
-    ({ dnI, iSrc, single } = this.readHands(hands, body, w, h, {
+    let single, raise;
+    ({ dnI, iSrc, single, raise } = this.readHands(hands, body, w, h, {
       elbowL: P(p, L_ELBOW), elbowR: P(p, R_ELBOW), shL: P(p, L_SHOULDER), shR: P(p, R_SHOULDER),
       lw, rw, posePalmL, posePalmR,
     }));
     return {
-      hl, hr, dnI, iSrc, crossR, crossL, midX, dirL, single,
+      hl, hr, dnI, iSrc, crossR, crossL, midX, dirL, single, raise,
       relHigh: Math.min(hl.rel, hr.rel), relLow: Math.max(hl.rel, hr.rel),
       found: true, people: poses.length, idx: best.idx, sw, swNorm: sw / w,
       dn: d == null ? null : d / sw, source, handsMatched: matched.length,
@@ -458,13 +458,36 @@ export class GestureInput extends EventTarget {
     // only hands within arm's reach of this person (arm ≈ 1.8 shoulder widths + half the shoulders)
     const det = palms.filter((pm) => Math.abs(pm.x - midX) < (I.reachX ?? 2.6) * sw && (body.noseV < 0.5 || pm.y > body.noseY - 3 * sw));
     if (det.length) this.lastHandAt = performance.now();
+    // ── one hand raised above the head → turn that way ──
+    // head line: a little above the nose (or well above the shoulders if the face isn't seen)
+    const headY = body.noseV > 0.5 ? body.noseY - (I.aboveHeadMargin ?? 0.35) * sw : body.shoulderY - 1.3 * sw;
+    // both body-model wrists next to a hand (when it sees them) = palms joined, not one hand
+    const wristsNear = (pp) => {
+      if (!pose || Math.min(pose.lw.v, pose.rw.v) < (I.blobWristVisibility ?? 0.5)) return null; // unknown
+      const far = Math.max(Math.hypot(pose.lw.x - pp.x, pose.lw.y - pp.y), Math.hypot(pose.rw.x - pp.x, pose.rw.y - pp.y)) / sw;
+      return far <= (I.blobWristMax ?? 0.6);
+    };
+    let raise = null;
+    const up = det.filter((pm) => pm.y < headY);
+    const joinedOverhead = up.length === 1 && det.length === 1 && (wristsNear(up[0]) ?? Math.abs((up[0].x - midX) / sw) < 0.2);
+    if (up.length === 1 && det.length <= 2 && !joinedOverhead) {
+      // which hand: it is on the person's own side of the body when raised overhead
+      raise = ((up[0].x - midX) * dirL > 0) ? 'left' : 'right';
+    } else if (!up.length && pose) {
+      // hand detector missed it: the body model's wrists are reliable for an arm straight up
+      const vis = I.raiseWristVisibility ?? 0.5;
+      const lUp = pose.lw.v >= vis && pose.lw.y < headY, rUp = pose.rw.v >= vis && pose.rw.y < headY;
+      if (lUp !== rUp) raise = lUp ? 'left' : 'right';
+    }
+    this.headY = headY;
+    const R = (o) => ({ ...o, raise });
     const U = (pp) => ((pp.x - midX) * dirL) / sw;                    // + = toward the person's left
     if (det.length >= 2) {
       const [hi, lo] = det[0].y < det[1].y ? [det[0], det[1]] : [det[1], det[0]];
       const dnI = Math.hypot(hi.x - lo.x, hi.y - lo.y) / sw;
       // one hand clearly lower (resting) → the higher one can swipe
       const single = (lo.y - hi.y) / sw > (I.lowHandGap ?? 0.8) ? { x: hi.x, y: hi.y, u: U(hi) } : null;
-      return { dnI, iSrc: 'hands', single };
+      return R({ dnI, iSrc: 'hands', single });
     }
     if (det.length === 1) {
       const pp = det[0], off = U(pp);
@@ -473,7 +496,7 @@ export class GestureInput extends EventTarget {
         const otherElbow = off > 0 ? pose.elbowR : pose.elbowL, otherSh = off > 0 ? pose.shR : pose.shL;
         const otherOut = otherElbow.v > 0.6 && (otherElbow.y - body.shoulderY) / sw < (I.elbowUpLine ?? 0.35)
           && Math.abs(otherElbow.x - midX) > Math.abs(otherSh.x - midX) + 0.3 * sw;
-        if (otherOut && Math.abs(off) > 0.5) return { dnI: 2.0, iSrc: 'hand+elbow', single: null };
+        if (otherOut && Math.abs(off) > 0.5) return R({ dnI: 2.0, iSrc: 'hand+elbow', single: null });
       }
       const single = { x: pp.x, y: pp.y, u: off };
       // palms together look like ONE hand in the middle. When the body model can see both wrists,
@@ -483,14 +506,14 @@ export class GestureInput extends EventTarget {
         const far = Math.max(Math.hypot(pose.lw.x - pp.x, pose.lw.y - pp.y), Math.hypot(pose.rw.x - pp.x, pose.rw.y - pp.y)) / sw;
         bothWristsNear = far <= (I.blobWristMax ?? 0.6);
       }
-      if (Math.abs(off) < (I.blobCenter ?? 0.45) && bothWristsNear) return { dnI: 0.3, iSrc: 'one-blob', single };
-      return { dnI: null, iSrc: 'one-hand', single };
+      if (Math.abs(off) < (I.blobCenter ?? 0.45) && bothWristsNear && !raise) return R({ dnI: 0.3, iSrc: 'one-blob', single });
+      return R({ dnI: null, iSrc: 'one-hand', single });
     }
     if (pose && performance.now() - (this.lastHandAt ?? -1e9) > (I.poseAfterHandMs ?? 1500)
       && pose.lw.v >= (I.poseOnlyVisibility ?? 0.75) && pose.rw.v >= (I.poseOnlyVisibility ?? 0.75)) {
-      return { dnI: Math.hypot(pose.posePalmL.x - pose.posePalmR.x, pose.posePalmL.y - pose.posePalmR.y) / sw, iSrc: 'pose', single: null };
+      return R({ dnI: Math.hypot(pose.posePalmL.x - pose.posePalmR.x, pose.posePalmL.y - pose.posePalmR.y) / sw, iSrc: 'pose', single: null });
     }
-    return { dnI: null, iSrc: 'none', single: null };
+    return R({ dnI: null, iSrc: 'none', single: null });
   }
 
   /** Continuous signals for the interactive mode (read by main.js every frame). */
@@ -502,7 +525,7 @@ export class GestureInput extends EventTarget {
     const since = (flag, key) => { if (flag) s[key] ??= now; else s[key] = null; };
     if (!m.found && now - (s.lastSeen ?? -1e9) < I.dropoutMs) return; // brief detection dropout: keep the last signals
     if (!m.found) {
-      s.together = s.apart = s.raised = s.aboveChest = false; s.dn = null; s.cand = null; s.turn = null; s.oneHand = null; s.track = []; s.joinedNow = false; if (!s.present) s.hand = null;
+      s.together = s.apart = s.raised = s.aboveChest = false; s.dn = null; s.cand = null; s.turn = null; s.oneHand = null; s.track = []; s.joinedNow = false; s.turnDir = null; s.raiseCand = null; if (!s.present) s.hand = null;
       if (!s.present) s.down = true;
       since(false, 'raisedTogetherSince'); since(false, 'apartSince'); since(s.down, 'downSince');
       return;
@@ -553,17 +576,11 @@ export class GestureInput extends EventTarget {
     if (heldRaw && s.cand !== s.hand) s.hand = s.cand;
     // swipe: one hand down, the other one moves sideways quickly → a full turn that way.
     // Position is measured from the body's centre in shoulder widths, + = toward the person's left.
-    // turning by position: the single raised hand goes out to one side → one full turn that way.
-    // It re-arms once the hand is back near the middle (or after the hand was gone for a while).
-    if (single) {
-      if (s.oneHand !== 'single') s.turnArmed = true;     // a hand just became the single raised hand: ready
-      s.singleAt = now; s.oneHand = 'single';
-      const u = single.u;                                   // + = toward the person's left
-      if (Math.abs(u) < I.turnRearm) s.turnArmed = true;
-      const zone = Math.abs(u) > I.turnZone ? (u > 0 ? 'left' : 'right') : null;
-      if (zone !== s.zone) { s.zone = zone; s.zoneSince = now; }
-      if (s.turnArmed && zone && now - s.zoneSince >= I.turnHoldMs) { s.swipe = { dir: zone, at: now }; s.turnArmed = false; }
-    } else if (now - (s.singleAt ?? -1e9) > I.swipeGapMs) { s.oneHand = null; if (now - (s.singleAt ?? -1e9) > 1000) s.turnArmed = false; }
+    // turning: one hand held above the head → s.turnDir ('left' / 'right') while it stays up
+    const rz = m.raise || null;
+    if (rz !== s.raiseCand) { s.raiseCand = rz; s.raiseSince = now; }
+    if (rz && now - s.raiseSince >= I.raiseHoldMs) s.turnDir = rz;
+    else if (!rz && now - s.raiseSince >= I.lowerHoldMs) s.turnDir = null;
     s.joinedNow = heldRaw && s.cand === 'closed';           // palms together right now → face the front
   }
 

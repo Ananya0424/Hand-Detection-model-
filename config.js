@@ -37,17 +37,17 @@ export default {
     smoothingMs: 60,         // smoothing of the hand gap
     wristVisibility: 0.5,    // pose wrists below this visibility count as not seen
     chestLine: 0.5,          // (used only to accept wrists that leave the frame at the sides)
-    // Turning (only with the drone open; it opens first if needed): keep one hand down and move the
-    // other hand out to your left or right side → one full 360° turn that way. Bring the hand back
-    // toward the middle before the next turn. Distances in shoulder widths from the body's centre.
-    turnZone: 0.6,           // hand farther out than this = "out to the side" → turn
-    turnHoldMs: 0,           // how long the hand must stay in the zone (0 = turn at once; raise if noise causes turns)
-    turnRearm: 0.35,         // hand back within this = ready for the next turn
-    swipeGapMs: 400,         // the hand may be lost this long (motion blur) without losing track
-    lowHandGap: 0.8,         // with both hands seen, one this much lower counts as 'down'
+    // Turning (the drone opens to turn): raise ONE hand above your head → full turns that way
+    // (left hand → left, right hand → right) for as long as it stays up. Lower it: it finishes the
+    // turn and stops facing the front. Hands together → back to the original position.
+    aboveHeadMargin: 0.35,   // the hand must be this far above the nose (shoulder widths)
+    raiseHoldMs: 200,        // raised this long before it starts turning
+    lowerHoldMs: 250,        // lowered this long before it stops after the current turn
+    raiseWristVisibility: 0.5,
+    swipeGapMs: 400, lowHandGap: 0.8,
     handsOnlyMs: 2000,       // keep using hands this long after the body was lost
     spinDuration: 1.4,       // seconds for one full turn
-    spinCooldownMs: 400,     // pause after a turn before the next swipe counts
+    spinCooldownMs: 100,     // pause between full turns
     reverseCooldownMs: 0,    // (not needed with position turning)
     homeTime: 0.3,           // how quickly it turns back to the front when the hands join
     bobAmplitude: 0.15,      // up/down movement (drone sizes)

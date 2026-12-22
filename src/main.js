@@ -599,7 +599,9 @@ function updateInteractive(dt) {
   ia.t += dt;
   ia.bob += dt;
   const S = gesture.sig;
-  if (ia.manual && S.present) ia.manual = false;            // a real person takes over from keyboard testing
+  // someone seen recently (checked against the clock, so it also works if the detector stalls)
+  S.presentNow = S.present && performance.now() - (S.lastSeen ?? -1e9) < IA.lostMs;
+  if (ia.manual && S.presentNow) ia.manual = false;            // a real person takes over from keyboard testing
   // the drone always stays in the centre, floating gently up and down
   pivot.position.set(0, Math.sin((ia.bob / IA.bobPeriod) * Math.PI * 2) * IA.bobAmplitude, 0);
   if (!ia.manual) {
@@ -610,7 +612,7 @@ function updateInteractive(dt) {
       if (S.hand === 'open') setTarget('exploded');          // hands open  → drone opens
       else if (S.hand === 'closed') setTarget('assembled');  // hands close → drone closes
     }
-    if (!S.present) setTarget('assembled');                  // nobody there → put it back together
+    if (!S.presentNow) setTarget('assembled');                  // nobody there → put it back together
   }
   updateExplode(dt);
 }
@@ -680,16 +682,14 @@ function frame(time) {
   } else if (INTERACTIVE) {
     // full 360° turns (only with the drone open); hands joined → face the front again
     const S = gesture.sig, now = performance.now();
-    if (!ia.manual && S.swipe && S.swipe.at !== ia.lastSwipeAt) {
-      ia.lastSwipeAt = S.swipe.at;
-      startSpin(S.swipe.dir);
-    }
+    // one hand above the head: keep doing full turns that way while it stays up
+    if (!ia.manual && S.turnDir && !ia.spin) startSpin(S.turnDir);
     if (ia.spin) {
       ia.spin.t += dt;
       const u = Math.min(1, ia.spin.t / IA.spinDuration);
       yaw = ia.spin.from + ia.spin.dir * Math.PI * 2 * easeIO(u);
       if (u >= 1) { yaw = ia.spin.from + ia.spin.dir * Math.PI * 2; ia.spin = null; ia.spinUntil = now + IA.spinCooldownMs; }
-    } else if (ia.homeReq || (!ia.manual && (S.joinedNow || !S.present))) {
+    } else if (ia.homeReq || (!ia.manual && (S.joinedNow || !S.presentNow))) {
       const target = Math.round(yaw / (Math.PI * 2)) * Math.PI * 2;
       yaw += (target - yaw) * (1 - Math.exp(-dt / IA.homeTime));
       if (Math.abs(target - yaw) < 1e-3) { yaw = target; ia.homeReq = false; }

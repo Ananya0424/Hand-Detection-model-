@@ -96,19 +96,17 @@ export class DebugView {
       const cx = SX(p.midX);
       // which screen direction is the person's LEFT
       const leftDir = Math.sign(SX(p.midX + p.dirL * sw) - cx) || -1;
-      const zone = (I.turnZone ?? 0.9) * sw * sx, rearm = (I.turnRearm ?? 0.6) * sw * sx;
-      const u0 = S.oneHand && p.single ? p.single.u : null;
-      // turn zones
-      for (const side of [1, -1]) {           // 1 = person's left, -1 = person's right
-        const dir = side * leftDir, xa = cx + dir * zone, xb = dir > 0 ? x0 + vw : x0;
-        const active = u0 != null && side * u0 > (I.turnZone ?? 0.9);
-        ctx.fillStyle = active ? 'rgba(255,140,0,0.35)' : 'rgba(255,140,0,0.10)';
-        ctx.fillRect(Math.min(xa, xb), y0, Math.abs(xb - xa), vh);
-        ctx.fillStyle = '#ffb347'; ctx.font = `bold ${26 * u}px system-ui`; ctx.textAlign = 'center';
-        ctx.fillText(side > 0 ? 'TURN LEFT ⟲' : 'TURN RIGHT ⟳', (xa + xb) / 2, y0 + 34 * u);
+      // head line: one hand above it turns the drone
+      if (g.headY != null) {
+        const hy = y0 + g.headY * sy, active = S.turnDir;
+        ctx.fillStyle = active ? 'rgba(255,140,0,0.30)' : 'rgba(255,140,0,0.10)';
+        ctx.fillRect(x0, y0, vw, Math.max(0, hy - y0));
+        ctx.strokeStyle = '#ffb347'; ctx.lineWidth = 3 * u; ctx.beginPath(); ctx.moveTo(x0, hy); ctx.lineTo(x0 + vw, hy); ctx.stroke();
+        ctx.fillStyle = '#ffb347'; ctx.font = `bold ${24 * u}px system-ui`; ctx.textAlign = 'center';
+        ctx.fillText('raise ONE hand above this line to turn', x0 + vw / 2, Math.max(y0 + 28 * u, hy - 10 * u));
       }
-      // ready band and centre line
-      ctx.fillStyle = 'rgba(0,255,170,0.08)'; ctx.fillRect(cx - rearm, y0, rearm * 2, vh);
+      const rearm = 0;
+      // centre line
       ctx.strokeStyle = 'rgba(0,255,170,0.8)'; ctx.setLineDash([10 * u, 8 * u]); ctx.lineWidth = 2 * u;
       ctx.beginPath(); ctx.moveTo(cx, y0); ctx.lineTo(cx, y0 + vh); ctx.stroke(); ctx.setLineDash([]);
       ctx.fillStyle = '#00ffaa'; ctx.font = `${20 * u}px system-ui`; ctx.fillText('body centre', cx, y0 + vh - 12 * u);
@@ -137,8 +135,8 @@ export class DebugView {
       ['DRONE', `${info.target === 'exploded' ? 'OPEN' : 'CLOSED'}${info.spinning ? (info.spinDir < 0 ? '   turning LEFT' : '   turning RIGHT') : ''}   (facing ${f(yawN, 0)}°)`, '#ffffff'],
       ['HANDS', `${nHands} seen · ${srcText}`, nHands ? '#7fff9f' : '#ff7070'],
       ['STATE', `${S.hand === 'open' ? 'OPEN' : S.hand === 'closed' ? 'CLOSED' : '—'}   gap ${f(S.dn)}  (closed < ${I.joinThreshold}, open > ${I.apartThreshold})`, '#ffffff'],
-      ['TURN', u0 == null ? 'needs ONE raised hand (other hand down)'
-        : `hand at ${u0 > 0 ? 'your LEFT' : 'your RIGHT'} ${f(Math.abs(u0))} · ${Math.abs(u0) > (I.turnZone ?? 0.9) ? 'IN TURN ZONE' : 'move out past ' + (I.turnZone ?? 0.9)} · ${S.turnArmed ? 'ready' : 'bring hand to middle first'}`, '#ffb347'],
+      ['TURN', S.turnDir ? `${S.turnDir.toUpperCase()} hand above head → turning ${S.turnDir}`
+        : p?.raise ? `${p.raise} hand above head… (hold it)` : 'raise ONE hand above your head (left → left, right → right)', '#ffb347'],
       ['CAMERA', `${p?.found ? `you fill ${f(p.swNorm * 100, 0)}% of the width${p.handsOnly ? ' (body lost, hands only)' : ''}` : 'no person'} · hands ${f(g.handMs, 0)} ms · ${f(g.detFps, 0)} fps`, '#aaaaaa'],
     ];
     let y = y0 + vh + 44 * u;

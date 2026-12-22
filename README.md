@@ -6,7 +6,8 @@ A hand-controlled drone for a Holobox. The drone floats in the centre, gently mo
 |---|---|
 | hands **open** (palms apart) | opens: explodes into its parts and holds |
 | hands **close** (palms together) | closes: the parts come back together |
-| **one hand down**, the other hand moves **out to your left / right side** | one full 360° turn that way (it opens first if it was closed: turning always happens open). Bring the hand back toward the middle before the next turn |
+| **left hand raised above your head** (only that one) | opens and keeps doing full turns to the left while the hand stays up; lower it and it finishes the turn facing the front |
+| **right hand raised above your head** | the same, turning right |
 | hands **join** | closes and faces the front |
 | nobody there for 3 s | rebuilds |
 
@@ -51,7 +52,7 @@ All in `config.js` → `interactive`:
 
 - **Thresholds:** `joinThreshold` / `apartThreshold` are the palm gaps (in shoulder widths) for closed and open. Between them, nothing changes.
 - **Hold times:** `openHoldMs` / `closeHoldMs` set how long a hand state must last before the drone follows. Higher values are calmer; lower values react faster.
-- **Turning:** `turnZone` (now 0.6) sets how far out to the side the hand must go, in shoulder widths from your body's centre. `turnRearm` sets how close to the middle it must come back before the next turn. `turnHoldMs` sets how long it must stay out there. `spinDuration` is the time for one full turn. One hand in the middle only counts as joined palms if the body model sees both wrists next to it (`blobWristMax`).
+- **Turning:** `aboveHeadMargin` sets how far above the nose the hand must be (shoulder widths). `raiseHoldMs` / `lowerHoldMs` set how long it must stay raised or lowered. `spinDuration` is the time for one full turn. Palms joined above the head close the drone; they don't turn it.
 - **Floating:** `bobAmplitude` / `bobPeriod` set the up/down movement. `rotationSpeed` makes it turn (0 = no turning).
 - **Nobody there:** `lostMs` sets how long before it rebuilds.
 - **Old timed show:** set `mode: 'show'` (tricks, step-by-step assembly etc., see *The show* below).
