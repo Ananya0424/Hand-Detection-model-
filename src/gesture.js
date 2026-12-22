@@ -414,7 +414,10 @@ export class GestureInput extends EventTarget {
     }
     // Crossing: a hand past the body's centre line toward the other side (pose labels are the
     // person's own left/right; dirL points from the right shoulder to the left one in the image).
-    const midX = (lsx + rsx) / 2, dirL = Math.sign(lsx - rsx) || 1, cross = (I.crossLine ?? 0.2) * sw;
+    const noseP = P(p, 0),
+      // centre: the nose when the face is visible (reliable), else between the shoulders.
+      // A camera facing the person always sees their LEFT at larger x in the raw image.
+      midX = noseP.v > 0.5 ? noseP.x : (lsx + rsx) / 2, dirL = this.cfg.interactive?.rawLeftIsPlusX === false ? -1 : 1, cross = (I.crossLine ?? 0.2) * sw;
     const crossR = hr.src !== 'none' && (hr.x - midX) * dirL > cross;   // right hand on the left side
     const crossL = hl.src !== 'none' && (midX - hl.x) * dirL > cross;   // left hand on the right side
     // ── hand-detector-first reading (pose wrists are unreliable when the person is close) ──
@@ -438,14 +441,21 @@ export class GestureInput extends EventTarget {
   /** Open/closed reading from the hand detector. `pose` (optional) adds the elbow and wrist fallbacks. */
   readHands(hands, body, w, h, pose) {
     const I = this.cfg.interactive || {};
-    const { sw, midX, dirL } = body;
+    const { midX, dirL } = body;
     const avg = (...pts) => ({ x: pts.reduce((a, q) => a + q.x, 0) / pts.length, y: pts.reduce((a, q) => a + q.y, 0) / pts.length });
-    const det = [];
-    for (const hnd of hands) {
-      const palm = avg(...PALM.map((i) => ({ x: hnd[i * 3] * w, y: hnd[i * 3 + 1] * h })));
-      const inBody = Math.abs(palm.x - midX) < 2.5 * sw && (body.noseV < 0.5 || palm.y > body.noseY - 3 * sw);
-      if (inBody) det.push(palm);
+    // Scale: the body model's shoulder width can be badly wrong up close, so when hands are visible
+    // use their palm length (wrist → middle knuckle ≈ 0.4 shoulder widths) as the ruler instead.
+    const palms = hands.map((hnd) => ({
+      ...avg(...PALM.map((i) => ({ x: hnd[i * 3] * w, y: hnd[i * 3 + 1] * h }))),
+      len: Math.hypot((hnd[0] - hnd[27]) * w, (hnd[1] - hnd[28]) * h),
+    }));
+    let sw = body.sw;
+    if (palms.length) {
+      const handSw = palms.reduce((a, q) => a + q.len, 0) / palms.length / (I.palmToShoulder ?? 0.4);
+      if (handSw > 0) sw = handSw;
     }
+    this.scale = sw;
+    const det = palms.filter((pm) => Math.abs(pm.x - midX) < 4 * sw && (body.noseV < 0.5 || pm.y > body.noseY - 3 * sw));
     if (det.length) this.lastHandAt = performance.now();
     const U = (pp) => ((pp.x - midX) * dirL) / sw;                    // + = toward the person's left
     if (det.length >= 2) {
@@ -526,9 +536,12 @@ export class GestureInput extends EventTarget {
     s.singleSpeed = h0 && now - h0.t >= 150 ? Math.abs(single.u - h0.u) / ((now - h0.t) / 1000) : 0;
     if (m.iSrc === 'one-blob' && (s.singleSpeed > I.blobMaxSpeed || now - (s.swipe ? s.swipe.at : -1e9) < I.blobAfterSwipeMs)) raw = null;
     // unknown frames don't restart the timer; only the opposite state does (or a long gap)
-    if (raw) { s.rawAt = now; if (raw !== s.cand) { s.cand = raw; s.candSince = now; s.candBlob = m.iSrc === 'one-blob'; } }
+    if (raw) { s.rawAt = now; if (raw !== s.cand) { s.cand = raw; s.candSince = now; s.candBlob = m.iSrc === 'one-blob'; s.candHits = 0; s.candFrames = 0; } }
     else if (now - (s.rawAt ?? -1e9) > I.dropoutMs) s.cand = null;
-    const heldRaw = s.cand && now - s.candSince >= (s.cand === 'open' ? I.openHoldMs : s.candBlob ? I.blobHoldMs : I.closeHoldMs);
+    if (s.cand) { s.candFrames++; if (raw === s.cand) s.candHits++; }
+    // confirmed when held long enough AND seen in most frames (noise poking over a line doesn't count)
+    const heldRaw = s.cand && now - s.candSince >= (s.cand === 'open' ? I.openHoldMs : s.candBlob ? I.blobHoldMs : I.closeHoldMs)
+      && s.candHits >= (I.minAgreement ?? 0.6) * s.candFrames;
     if (heldRaw && s.cand !== s.hand) s.hand = s.cand;
     // swipe: one hand down, the other one moves sideways quickly → a full turn that way.
     // Position is measured from the body's centre in shoulder widths, + = toward the person's left.

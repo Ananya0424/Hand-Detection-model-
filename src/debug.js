@@ -86,55 +86,71 @@ export class DebugView {
     ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 1;
     ctx.strokeRect(x0, y0, vw, vh);
 
-    // ── numbers ─────────────────────────────────────────────────────────
-    const gc = cfg.gesture;
-    const f = (x, d = 2) => (x == null || Number.isNaN(x) ? '—' : x.toFixed(d));
-    const lines = [
-      ['SHOW', info.showPhase],
-      ['GESTURE', `${g.phase}${g.armed ? '  (ARMED)' : ''}`],
-      ['distance', `${f(g.dn)}  raw ${f(g.dnRaw)}   together < ${gc.togetherThreshold}   apart > ${gc.apartThreshold}`],
-      ['source', `${p?.found ? p.source : 'no person'}   hands matched ${p?.handsMatched ?? 0}/${r?.hands.length ?? 0}   people ${p?.people ?? 0}`],
-      ['shoulders', p?.found ? `${f(p.sw, 0)} px (${f(p.swNorm * 100, 1)}% of width)` : '—'],
-      ['last trigger', g.lastTrigger ? `speed ${f(g.lastTrigger.speed)} sw/s → strength ${f(g.lastTrigger.strength)}  (${f((performance.now() - g.lastTrigger.t) / 1000, 1)}s ago)` : '—'],
-      ['detector', `${g.mode} ${g.delegates ? JSON.stringify(g.delegates) : ''}  pose ${f(g.detMs, 0)} ms  hand ${f(g.handMs, 0)} ms  ${f(g.detFps, 0)} fps`],
-      ['render', `${f(info.fps, 0)} fps   ${info.size}`],
-      ['signals', g.sig ? `hands ${g.sig.hand || '—'} (now: ${g.sig.cand || 'between / not seen'})  one hand up ${g.sig.oneHand || '—'}  swipe ${g.sig.swipe ? g.sig.swipe.dir : '—'}  joined ${+!!g.sig.joinedNow}  present ${+g.sig.present}` : '—'],
-      ['hands', g.sig ? `gap ${f(g.sig.dn, 2)} (${g.sig.src || '—'})  low ${f(g.sig.relLow, 2)}  high ${f(g.sig.relHigh, 2)}  fall ${f(g.sig.fall, 1)}` : '—'],
-      ['camera', g.status],
-      ['cameras', (g.cameras || []).map((c) => `${c.id === g.cameraId ? '▶' : ' '}${c.label.slice(0, 28)} (${c.score})`).join('  ') || '—'],
-    ];
-    let y = y0 + vh + 40 * u;
-    ctx.font = `${22 * u}px ui-monospace, Consolas, monospace`;
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(0,0,0,0.6)';
-    ctx.fillRect(pad, y - 24 * u, vw, lines.length * 34 * u + 16 * u);
-    for (const [k, val] of lines) {
-      ctx.fillStyle = '#7fdcff'; ctx.fillText(k, pad + 14 * u, y);
-      ctx.fillStyle = '#ffffff'; ctx.fillText(String(val ?? ''), pad + 210 * u, y);
-      y += 34 * u;
+    // ── what the interactive mode uses, drawn on the camera image ───────
+    const I = cfg.interactive || {}, S = g.sig || {};
+    const f = (x, d = 2) => (x == null || !Number.isFinite(x) ? '—' : x.toFixed(d));
+    if (r && p?.found && p.midX != null) {
+      const sx = vw / r.w, sy = vh / r.h, sw = g.scale || p.sw;
+      // camera image is mirrored on screen: raw x → screen x
+      const SX = (px) => (cfg.camera.mirror ? x0 + vw - px * sx : x0 + px * sx);
+      const cx = SX(p.midX);
+      // which screen direction is the person's LEFT
+      const leftDir = Math.sign(SX(p.midX + p.dirL * sw) - cx) || -1;
+      const zone = (I.turnZone ?? 0.9) * sw * sx, rearm = (I.turnRearm ?? 0.6) * sw * sx;
+      const u0 = S.oneHand && p.single ? p.single.u : null;
+      // turn zones
+      for (const side of [1, -1]) {           // 1 = person's left, -1 = person's right
+        const dir = side * leftDir, xa = cx + dir * zone, xb = dir > 0 ? x0 + vw : x0;
+        const active = u0 != null && side * u0 > (I.turnZone ?? 0.9);
+        ctx.fillStyle = active ? 'rgba(255,140,0,0.35)' : 'rgba(255,140,0,0.10)';
+        ctx.fillRect(Math.min(xa, xb), y0, Math.abs(xb - xa), vh);
+        ctx.fillStyle = '#ffb347'; ctx.font = `bold ${26 * u}px system-ui`; ctx.textAlign = 'center';
+        ctx.fillText(side > 0 ? 'TURN LEFT ⟲' : 'TURN RIGHT ⟳', (xa + xb) / 2, y0 + 34 * u);
+      }
+      // ready band and centre line
+      ctx.fillStyle = 'rgba(0,255,170,0.08)'; ctx.fillRect(cx - rearm, y0, rearm * 2, vh);
+      ctx.strokeStyle = 'rgba(0,255,170,0.8)'; ctx.setLineDash([10 * u, 8 * u]); ctx.lineWidth = 2 * u;
+      ctx.beginPath(); ctx.moveTo(cx, y0); ctx.lineTo(cx, y0 + vh); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = '#00ffaa'; ctx.font = `${20 * u}px system-ui`; ctx.fillText('body centre', cx, y0 + vh - 12 * u);
+      ctx.textAlign = 'left';
+      // detected hands (palm centres): blue = seen, orange = the hand that turns the drone, yellow = palms together
+      for (const hnd of r.hands) {
+        let px = 0, py = 0; for (const i of [0, 5, 9, 13, 17]) { px += hnd[i * 3] * r.w / 5; py += hnd[i * 3 + 1] * r.h / 5; }
+        const isSingle = p.single && Math.hypot(px - p.single.x, py - p.single.y) < 2;
+        const col = p.iSrc === 'one-blob' ? '#ffdd00' : isSingle ? '#ff8c00' : '#3aa0ff';
+        ctx.strokeStyle = col; ctx.lineWidth = 5 * u;
+        ctx.beginPath(); ctx.arc(SX(px), y0 + py * sy, 26 * u, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+    if (!r || !p?.found) {
+      ctx.fillStyle = 'rgba(255,60,60,0.9)'; ctx.font = `bold ${34 * u}px system-ui`; ctx.textAlign = 'center';
+      ctx.fillText('NO PERSON DETECTED', x0 + vw / 2, y0 + vh / 2); ctx.textAlign = 'left';
     }
 
-    // ── distance graph ──────────────────────────────────────────────────
-    y += 20 * u;
-    const gh = 220 * u, gw = vw, gx = pad, gy = y;
-    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(gx, gy, gw, gh);
-    const maxV = Math.max(2, gc.apartThreshold * 1.6);
-    const Yv = (val) => gy + gh - (Math.min(val, maxV) / maxV) * gh;
-    ctx.setLineDash([8 * u, 6 * u]); ctx.lineWidth = 1.5 * u;
-    ctx.strokeStyle = '#ffdd00'; ctx.beginPath(); ctx.moveTo(gx, Yv(gc.togetherThreshold)); ctx.lineTo(gx + gw, Yv(gc.togetherThreshold)); ctx.stroke();
-    ctx.strokeStyle = '#ff66cc'; ctx.beginPath(); ctx.moveTo(gx, Yv(gc.apartThreshold)); ctx.lineTo(gx + gw, Yv(gc.apartThreshold)); ctx.stroke();
-    ctx.setLineDash([]);
-    const now = performance.now();
-    ctx.strokeStyle = '#00ffaa'; ctx.lineWidth = 2.5 * u; ctx.beginPath();
-    let pen = false;
-    for (const h of g.history) {
-      const hx = gx + gw - ((now - h.t) / 6000) * gw;
-      if (h.dn == null) { pen = false; continue; }
-      if (!pen) { ctx.moveTo(hx, Yv(h.dn)); pen = true; } else ctx.lineTo(hx, Yv(h.dn));
+    // ── status (big, plain words) ────────────────────────────────────────
+    const nHands = r ? r.hands.length : 0;
+    const srcText = { hands: 'two hands', 'one-blob': 'one hand in the middle = PALMS JOINED', 'one-hand': 'one hand (can turn the drone)',
+      'hand+elbow': 'one hand + other arm out = OPEN', pose: 'body model only', none: 'no hands' }[p?.iSrc] || (p?.found ? 'no hands' : '—');
+    const yawN = ((info.yawDeg % 360) + 360) % 360;
+    const u0 = S.oneHand && p?.single ? p.single.u : null;
+    const lines = [
+      ['DRONE', `${info.target === 'exploded' ? 'OPEN' : 'CLOSED'}${info.spinning ? (info.spinDir < 0 ? '   turning LEFT' : '   turning RIGHT') : ''}   (facing ${f(yawN, 0)}°)`, '#ffffff'],
+      ['HANDS', `${nHands} seen · ${srcText}`, nHands ? '#7fff9f' : '#ff7070'],
+      ['STATE', `${S.hand === 'open' ? 'OPEN' : S.hand === 'closed' ? 'CLOSED' : '—'}   gap ${f(S.dn)}  (closed < ${I.joinThreshold}, open > ${I.apartThreshold})`, '#ffffff'],
+      ['TURN', u0 == null ? 'needs ONE raised hand (other hand down)'
+        : `hand at ${u0 > 0 ? 'your LEFT' : 'your RIGHT'} ${f(Math.abs(u0))} · ${Math.abs(u0) > (I.turnZone ?? 0.9) ? 'IN TURN ZONE' : 'move out past ' + (I.turnZone ?? 0.9)} · ${S.turnArmed ? 'ready' : 'bring hand to middle first'}`, '#ffb347'],
+      ['CAMERA', `${p?.found ? `you fill ${f(p.swNorm * 100, 0)}% of the width${p.handsOnly ? ' (body lost, hands only)' : ''}` : 'no person'} · hands ${f(g.handMs, 0)} ms · ${f(g.detFps, 0)} fps`, '#aaaaaa'],
+    ];
+    let y = y0 + vh + 44 * u;
+    ctx.fillStyle = 'rgba(0,0,0,0.72)';
+    ctx.fillRect(pad, y - 30 * u, vw, lines.length * 46 * u + 20 * u);
+    ctx.textBaseline = 'middle';
+    for (const [k, val, col] of lines) {
+      ctx.font = `bold ${26 * u}px system-ui`; ctx.fillStyle = '#7fdcff'; ctx.fillText(k, pad + 16 * u, y);
+      ctx.font = `${26 * u}px system-ui`; ctx.fillStyle = col; ctx.fillText(String(val), pad + 150 * u, y);
+      y += 46 * u;
     }
-    ctx.stroke();
-    ctx.fillStyle = '#aaa'; ctx.font = `${18 * u}px ui-monospace, Consolas, monospace`;
-    ctx.fillText('hand distance ÷ shoulder width (last 6 s)', gx + 10 * u, gy + 16 * u);
-    ctx.fillText('D: debug   Space: test animation', gx + 10 * u, gy + gh + 26 * u);
+    ctx.font = `${20 * u}px system-ui`; ctx.fillStyle = '#888';
+    ctx.fillText('D: hide   ← →: test turn   Space: open/close', pad + 16 * u, y + 4 * u);
   }
 }

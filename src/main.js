@@ -730,7 +730,7 @@ function frame(time) {
   dust.update(dt, camera, viewH);
   // light theme renders directly so the white background stays exactly white (no tone mapping/bloom on it)
   if (LIGHT) renderer.render(scene, camera); else composer.render(dt);
-  debug.draw({ showPhase: INTERACTIVE ? `${ia.state} · ${ia.target}${ia.active ? ` (clip ${ia.clipT.toFixed(2)}s)` : ''}` : showPhase, fps, size: `${viewW}x${viewH} @${renderer.getPixelRatio()}x` });
+  debug.draw({ target: ia.target, spinning: !!ia.spin, spinDir: ia.spin ? ia.spin.dir : 0, yawDeg: yaw * 57.2958, showPhase: INTERACTIVE ? `${ia.state} · ${ia.target}${ia.active ? ` (clip ${ia.clipT.toFixed(2)}s)` : ''}` : showPhase, fps, size: `${viewW}x${viewH} @${renderer.getPixelRatio()}x` });
 }
 
 // ── boot ────────────────────────────────────────────────────────────────────

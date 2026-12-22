@@ -56,7 +56,11 @@ All in `config.js` → `interactive`:
 - **Nobody there:** `lostMs` sets how long before it rebuilds.
 - **Old timed show:** set `mode: 'show'` (tricks, step-by-step assembly etc., see *The show* below).
 
-With `display.allowDebug: true`, the debug view (D) shows a `signals` line with the current hand state and a `hands` line with the palm gap and where it came from.
+**Camera view (to see what it detects):** open `http://localhost:5180/?debug`, or press **D**. This needs `display.allowDebug: true`; set it back to `false` for the event. The camera image (mirrored, like a mirror) shows:
+- circles on detected hands: blue = seen, orange = the hand that turns the drone, yellow = palms joined
+- the dashed body-centre line, and the orange TURN LEFT / TURN RIGHT zones (lit up when the hand is inside one)
+
+Under the camera image, five lines in plain words: DRONE (open/closed, turning), HANDS (how many seen and what that means), STATE, TURN (where your hand is, whether it is in a zone and ready), and CAMERA.
 
 ## How the gesture works
 

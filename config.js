@@ -24,9 +24,11 @@ export default {
     blobHoldMs: 300,         // ... held still this long ...
     blobAfterSwipeMs: 1500,  // ... and not right after a swipe
     blobMaxSpeed: 0.8,       // ... and moving slower than this (net, shoulder widths/s); a moving lone hand is a swipe
+    palmToShoulder: 0.4,     // palm length ÷ shoulder width (hands are the ruler when visible)
     poseAfterHandMs: 1500,   // ... and only if no hand was detected for this long
     poseOnlyVisibility: 0.75,// with no hands detected, use body wrists only if they are this clearly visible
     elbowUpLine: 0.35,       // other arm's elbow above this (raised, out to the side) = arms open
+    minAgreement: 0.6,       // a new hand state must show up in this share of frames while it is held
     lostMs: 3000,            // nobody seen this long → drone rebuilds
     dropoutMs: 300,          // ride over detection gaps shorter than this
     smoothingMs: 60,         // smoothing of the hand gap
@@ -67,7 +69,7 @@ export default {
     theme: 'auto',           // 'auto' picks light/dark from the background; or force 'light' / 'dark'
     contactShadow: false,    // soft shadow under the drone (light theme only)
     showHint: false,         // the hand icon + "Raise your hands…" text under the drone
-    allowDebug: false,       // true = D key / ?debug open the camera + numbers overlay
+    allowDebug: true,        // true = D key / ?debug open the camera + numbers overlay
     toneMappingExposure: 0.95,
     bloom: { strength: 0.32, radius: 0.5, threshold: 1.0 }, // threshold 1 = only HDR light (burst) glows
   },
