@@ -450,13 +450,18 @@ export class GestureInput extends EventTarget {
       len: Math.hypot((hnd[0] - hnd[27]) * w, (hnd[1] - hnd[28]) * h),
     }));
     let sw = body.sw;
-    if (palms.length) {
-      const handSw = palms.reduce((a, q) => a + q.len, 0) / palms.length / (I.palmToShoulder ?? 0.4);
+    const bigPalms = palms.filter((q) => q.len >= Math.max(...palms.map((z) => z.len)) * (I.minHandSizeRatio ?? 0.65));
+    if (bigPalms.length) {
+      const handSw = bigPalms.reduce((a, q) => a + q.len, 0) / bigPalms.length / (I.palmToShoulder ?? 0.4);
       if (handSw > 0) sw = handSw;
     }
     this.scale = sw;
     // only hands within arm's reach of this person (arm ≈ 1.8 shoulder widths + half the shoulders)
-    const det = palms.filter((pm) => Math.abs(pm.x - midX) < (I.reachX ?? 2.6) * sw && (body.noseV < 0.5 || pm.y > body.noseY - 3 * sw));
+    // hands of people farther back look smaller: drop hands much smaller than the biggest one,
+    // and (when the body model's size is usable) hands far too small for this person
+    const maxLen = Math.max(0, ...palms.map((q) => q.len));
+    const minLen = Math.max(maxLen * (I.minHandSizeRatio ?? 0.65), (body.sw || 0) * (I.palmToShoulder ?? 0.4) * (I.minHandVsBody ?? 0.4));
+    const det = palms.filter((pm) => pm.len >= minLen && Math.abs(pm.x - midX) < (I.reachX ?? 2.6) * sw && (body.noseV < 0.5 || pm.y > body.noseY - 3 * sw));
     if (det.length) this.lastHandAt = performance.now();
     // ── one hand raised above the head → turn that way ──
     // head line: a little above the nose (or well above the shoulders if the face isn't seen)
@@ -467,8 +472,17 @@ export class GestureInput extends EventTarget {
       const far = Math.max(Math.hypot(pose.lw.x - pp.x, pose.lw.y - pp.y), Math.hypot(pose.rw.x - pp.x, pose.rw.y - pp.y)) / sw;
       return far <= (I.blobWristMax ?? 0.6);
     };
+    // a raised hand is this person's only if one of their elbows is up and next to it
+    // (a bystander's raised hand is far from the visitor's elbows, which stay down)
+    const ownRaised = (pm) => {
+      if (!pose) return true;
+      const shY = (pose.shL.y + pose.shR.y) / 2;
+      const ok = [pose.elbowL, pose.elbowR].filter((e) => e.v >= (I.raiseElbowVisibility ?? 0.3));
+      if (!ok.length) return true;                       // elbows not seen: can't check
+      return ok.some((e) => Math.hypot(e.x - pm.x, e.y - pm.y) / sw <= (I.raiseElbowDist ?? 1.5) && e.y < shY + (I.raiseElbowBelowShoulder ?? 0.6) * sw);
+    };
     let raise = null;
-    const up = det.filter((pm) => pm.y < headY);
+    const up = det.filter((pm) => pm.y < headY && ownRaised(pm));
     const joinedOverhead = up.length === 1 && det.length === 1 && (wristsNear(up[0]) ?? Math.abs((up[0].x - midX) / sw) < 0.2);
     if (up.length === 1 && det.length <= 2 && !joinedOverhead) {
       // which hand: it is on the person's own side of the body when raised overhead

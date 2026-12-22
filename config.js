@@ -21,11 +21,13 @@ export default {
     openHoldMs: 200,         // hands must stay open this long before the drone opens
     closeHoldMs: 150,        // hands must stay closed this long before the drone closes
     blobCenter: 0.45,        // ONE detected hand this close to the body's centre = palms together ...
-    blobWristMax: 0.6,       // ... and (if the body model sees both wrists) both wrists this close to it
+    blobWristMax: 1.5,       // ... and (if the body model sees both wrists) both wrists this close to it
     blobWristVisibility: 0.5,
     blobHoldMs: 300,         // ... held still this long ...
     blobAfterSwipeMs: 1500,  // ... and not right after a swipe
     blobMaxSpeed: 0.8,       // ... and moving slower than this (net, shoulder widths/s); a moving lone hand is a swipe
+    minHandSizeRatio: 0.65,  // hands smaller than this share of the biggest hand belong to someone farther back
+    minHandVsBody: 0.4,      // ... or smaller than this share of the size expected from the person's shoulders
     reachX: 2.6,             // hands farther than this from the person's centre (shoulder widths) belong to someone else
     palmToShoulder: 0.4,     // palm length ÷ shoulder width (hands are the ruler when visible)
     poseAfterHandMs: 1500,   // ... and only if no hand was detected for this long
@@ -44,6 +46,8 @@ export default {
     raiseHoldMs: 200,        // raised this long before it starts turning
     lowerHoldMs: 250,        // lowered this long before it stops after the current turn
     raiseWristVisibility: 0.5,
+    raiseElbowDist: 1.5,     // the raised hand must be this close to one of the visitor's elbows (shoulder widths) — ignores bystanders' hands
+    raiseElbowBelowShoulder: 0.6, // ... and that elbow at most this far below the shoulders
     swipeGapMs: 400, lowHandGap: 0.8,
     handsOnlyMs: 2000,       // keep using hands this long after the body was lost
     spinDuration: 1.4,       // seconds for one full turn
@@ -126,7 +130,7 @@ export default {
     handModel: 'models/hand_landmarker.task',
     wasmPath: 'vendor/mediapipe/wasm',
     numPoses: 2,             // track up to N people, then use the nearest
-    numHands: 2,
+    numHands: 4,             // look for up to 4 hands so the visitor's hands still get found when others are in view
     minPoseDetectionConfidence: 0.5,
     minPosePresenceConfidence: 0.5,
     minPoseTrackingConfidence: 0.5,

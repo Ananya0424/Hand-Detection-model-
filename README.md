@@ -53,6 +53,7 @@ All in `config.js` → `interactive`:
 - **Thresholds:** `joinThreshold` / `apartThreshold` are the palm gaps (in shoulder widths) for closed and open. Between them, nothing changes.
 - **Hold times:** `openHoldMs` / `closeHoldMs` set how long a hand state must last before the drone follows. Higher values are calmer; lower values react faster.
 - **Turning:** `aboveHeadMargin` sets how far above the nose the hand must be (shoulder widths). `raiseHoldMs` / `lowerHoldMs` set how long it must stay raised or lowered. `spinDuration` is the time for one full turn. Palms joined above the head close the drone; they don't turn it.
+- **Other people in view:** a raised hand only counts if one of the visitor's own elbows is raised next to it (`raiseElbowDist`). Hands much smaller than the visitor's (people farther back) are ignored (`minHandSizeRatio`).
 - **Floating:** `bobAmplitude` / `bobPeriod` set the up/down movement. `rotationSpeed` makes it turn (0 = no turning).
 - **Nobody there:** `lostMs` sets how long before it rebuilds.
 - **Old timed show:** set `mode: 'show'` (tricks, step-by-step assembly etc., see *The show* below).
