@@ -103,7 +103,7 @@ export class DebugView {
         ctx.fillRect(x0, y0, vw, Math.max(0, hy - y0));
         ctx.strokeStyle = '#ffb347'; ctx.lineWidth = 3 * u; ctx.beginPath(); ctx.moveTo(x0, hy); ctx.lineTo(x0 + vw, hy); ctx.stroke();
         ctx.fillStyle = '#ffb347'; ctx.font = `bold ${24 * u}px system-ui`; ctx.textAlign = 'center';
-        ctx.fillText('raise ONE hand above this line to turn', x0 + vw / 2, Math.max(y0 + 28 * u, hy - 10 * u));
+        ctx.fillText('raise ONE hand above this line, then move it sideways', x0 + vw / 2, Math.max(y0 + 28 * u, hy - 10 * u));
       }
       const rearm = 0;
       // centre line
@@ -132,11 +132,10 @@ export class DebugView {
     const yawN = ((info.yawDeg % 360) + 360) % 360;
     const u0 = S.oneHand && p?.single ? p.single.u : null;
     const lines = [
-      ['DRONE', `${info.target === 'exploded' ? 'OPEN' : 'CLOSED'}${info.spinning ? (info.spinDir < 0 ? '   turning LEFT' : '   turning RIGHT') : ''}   (facing ${f(yawN, 0)}°)`, '#ffffff'],
+      ['DRONE', `${info.open > 0.995 ? 'FULLY OPEN' : info.open < 0.005 ? 'CLOSED (original)' : 'OPEN ' + Math.round(info.open * 100) + '%'}   (facing ${f(yawN, 0)}°)`, '#ffffff'],
       ['HANDS', `${nHands} seen · ${srcText}`, nHands ? '#7fff9f' : '#ff7070'],
-      ['STATE', `${S.hand === 'open' ? 'OPEN' : S.hand === 'closed' ? 'CLOSED' : '—'}   gap ${f(S.dn)}  (closed < ${I.joinThreshold}, open > ${I.apartThreshold})`, '#ffffff'],
-      ['TURN', S.turnDir ? `${S.turnDir.toUpperCase()} hand above head → turning ${S.turnDir}`
-        : p?.raise ? `${p.raise} hand above head… (hold it)` : 'raise ONE hand above your head (left → left, right → right)', '#ffb347'],
+      ['STATE', `hand gap ${S.gap == null ? '—' : f(S.gap)}   (closed ≤ ${I.gapClosed}, fully open ≥ ${I.gapOpen})${S.gap === 0 ? '  · palms joined' : ''}`, '#ffffff'],
+      ['TURN', S.dragging ? 'hand raised: move it left / right and the drone turns with it' : p?.raise ? 'hand above head… (hold it)' : 'raise ONE hand above your head, then move it sideways to turn', '#ffb347'],
       ['CAMERA', `${p?.found ? `you fill ${f(p.swNorm * 100, 0)}% of the width${p.handsOnly ? ' (body lost, hands only)' : ''}` : 'no person'} · hands ${f(g.handMs, 0)} ms · ${f(g.detFps, 0)} fps`, '#aaaaaa'],
     ];
     let y = y0 + vh + 44 * u;

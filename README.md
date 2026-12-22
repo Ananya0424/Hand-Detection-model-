@@ -4,12 +4,11 @@ A hand-controlled drone for a Holobox. The drone floats in the centre, gently mo
 
 | Visitor | Drone |
 |---|---|
-| hands **open** (palms apart) | opens: explodes into its parts and holds |
-| hands **close** (palms together) | closes: the parts come back together |
-| **left hand raised above your head** (only that one) | opens and keeps doing full turns to the left while the hand stays up; lower it and it finishes the turn facing the front |
-| **right hand raised above your head** | the same, turning right |
-| hands **join** | closes and faces the front |
-| nobody there for 3 s | rebuilds |
+| palms **completely joined** | original position: closed, facing front |
+| hands **a little apart** | opens a little; the wider the hands, the more it opens (follows the hands as fast as they move) |
+| hands **fully apart** (arms open) | fully open (exploded) |
+| **left or right hand raised above your head, then moved sideways** | turns with the hand, like dragging on a touch screen: slow hand → slow turn, fast hand → fast turn, hand still → drone still |
+| nobody there for 3 s | back to the original position |
 
 Hand height doesn't matter: above or below the shoulders works the same. A new hand state must hold for a moment (0.2 s open / 0.15 s close), and gaps between "open" and "closed" change nothing, so fast or jerky movements don't make it flicker. It reacts both ways at any moment.
 
@@ -35,7 +34,7 @@ That's all. There's no build step and no internet needed. `node_modules` is only
 |---|---|
 | **D** | Toggle the debug view: camera feed, skeleton, wrist points, hand distance graph, state, FPS |
 | **Space** / mouse click | Open / close the drone without a camera |
-| **← / →** | One full turn left / right |
+| **← / →** | Turn 45° left / right |
 | **Backspace** / **Esc** | Close the drone and turn it back to the front |
 
 Add `?debug` to the URL to start with the debug view open: `http://localhost:5180/?debug`.
@@ -52,7 +51,8 @@ All in `config.js` → `interactive`:
 
 - **Thresholds:** `joinThreshold` / `apartThreshold` are the palm gaps (in shoulder widths) for closed and open. Between them, nothing changes.
 - **Hold times:** `openHoldMs` / `closeHoldMs` set how long a hand state must last before the drone follows. Higher values are calmer; lower values react faster.
-- **Turning:** `aboveHeadMargin` sets how far above the nose the hand must be (shoulder widths). `raiseHoldMs` / `lowerHoldMs` set how long it must stay raised or lowered. `spinDuration` is the time for one full turn. Palms joined above the head close the drone; they don't turn it.
+- **Touch-screen control:** the drone opens in step with the gap between the hands: `gapClosed` (closed, original position) to `gapOpen` (fully open), in shoulder widths. `dragGain` is the degrees of turn per shoulder width the raised hand moves. `followTime` sets how tightly the drone follows (smaller = faster). `aboveHeadMargin` sets how high the hand must be raised.
+- **Online (Vercel):** camera recordings for diagnostics are only made on localhost, never on the hosted site.
 - **Other people in view:** a raised hand only counts if one of the visitor's own elbows is raised next to it (`raiseElbowDist`). Hands much smaller than the visitor's (people farther back) are ignored (`minHandSizeRatio`).
 - **Floating:** `bobAmplitude` / `bobPeriod` set the up/down movement. `rotationSpeed` makes it turn (0 = no turning).
 - **Nobody there:** `lostMs` sets how long before it rebuilds.

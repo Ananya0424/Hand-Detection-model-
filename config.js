@@ -36,20 +36,27 @@ export default {
     minAgreement: 0.6,       // a new hand state must show up in this share of frames while it is held
     lostMs: 3000,            // nobody seen this long → drone rebuilds
     dropoutMs: 300,          // ride over detection gaps shorter than this
-    smoothingMs: 60,         // smoothing of the hand gap
+    smoothingMs: 40,         // smoothing of the hand gap
     wristVisibility: 0.5,    // pose wrists below this visibility count as not seen
     chestLine: 0.5,          // (used only to accept wrists that leave the frame at the sides)
     // Turning (the drone opens to turn): raise ONE hand above your head → full turns that way
     // (left hand → left, right hand → right) for as long as it stays up. Lower it: it finishes the
     // turn and stops facing the front. Hands together → back to the original position.
     aboveHeadMargin: 0.35,   // the hand must be this far above the nose (shoulder widths)
-    raiseHoldMs: 200,        // raised this long before it starts turning
+    raiseHoldMs: 150,        // raised this long before moving it turns the drone
     lowerHoldMs: 250,        // lowered this long before it stops after the current turn
     raiseWristVisibility: 0.5,
     raiseElbowDist: 1.5,     // the raised hand must be this close to one of the visitor's elbows (shoulder widths) — ignores bystanders' hands
     raiseElbowBelowShoulder: 0.6, // ... and that elbow at most this far below the shoulders
     swipeGapMs: 400, lowHandGap: 0.8,
     handsOnlyMs: 2000,       // keep using hands this long after the body was lost
+    // Touch-screen style control (the drone follows the hands directly)
+    gapClosed: 0.5,          // hand gap (shoulder widths) at or below which the drone is closed (original)
+    gapOpen: 2.5,            // gap at which it is fully open; in between it opens step by step
+    dragGain: 180,           // degrees of turn per shoulder width the raised hand moves sideways
+    followTime: 0.06,        // how closely the drone follows the hands (s); smaller = faster, more jitter
+    dragSmoothingMs: 40,
+    gapHoldMs: 1500,         // hands out of view this long → forget the gap (the opening stays where it is)
     spinDuration: 1.4,       // seconds for one full turn
     spinCooldownMs: 100,     // pause between full turns
     reverseCooldownMs: 0,    // (not needed with position turning)

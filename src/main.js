@@ -524,7 +524,7 @@ function updateShow(dt) {
 const INTERACTIVE = config.mode !== 'show';
 const IA = config.interactive;
 const parkPos = new THREE.Vector3(IA.parkPosition.x, IA.parkPosition.y, IA.parkPosition.z);
-const ia = { manual: false, state: 'idle', t: 0, from: new THREE.Vector3(), target: 'assembled', active: false, seg: 'out', clipT: 0, bob: 0 };
+const ia = { open: 0, openTarget: 0, yawTarget: null, manual: false, state: 'idle', t: 0, from: new THREE.Vector3(), target: 'assembled', active: false, seg: 'out', clipT: 0, bob: 0 };
 let clipE = 0, clipR = 0, clipA = 0; // explode ends · reassembly starts · reassembly ends (set after measuring)
 
 function findExplodeSegments() {
@@ -605,16 +605,39 @@ function updateInteractive(dt) {
   // the drone always stays in the centre, floating gently up and down
   pivot.position.set(0, Math.sin((ia.bob / IA.bobPeriod) * Math.PI * 2) * IA.bobAmplitude, 0);
   if (!ia.manual) {
-    // react when the hand state changes (so a swipe can open the drone without the old
-    // "closed" state shutting it again)
-    if (S.hand !== ia.lastHand) {
-      ia.lastHand = S.hand;
-      if (S.hand === 'open') setTarget('exploded');          // hands open  → drone opens
-      else if (S.hand === 'closed') setTarget('assembled');  // hands close → drone closes
-    }
-    if (!S.presentNow) setTarget('assembled');                  // nobody there → put it back together
+    // touch-screen style: the opening follows the gap between the hands
+    //   palms joined → 0 (original), a little apart → a little open, arms wide → fully open
+    if (!S.presentNow) ia.openTarget = 0;                           // nobody there → back to original
+    else if (S.dragging) { /* turning with one raised hand: keep the opening as it is */ }
+    else if (S.gap != null) ia.openTarget = THREE.MathUtils.clamp((S.gap - IA.gapClosed) / (IA.gapOpen - IA.gapClosed), 0, 1);
   }
-  updateExplode(dt);
+  updateOpen(dt);
+}
+
+// the drone's opening (0 = original, 1 = fully exploded) follows ia.openTarget closely,
+// so it moves as fast as the hands do; a tiny bit of smoothing removes camera jitter
+// real time since the last frame (not capped), so the drone keeps up with the hands even if frames are slow
+function realDt(key) {
+  const now = performance.now(), d = ia[key] ? Math.min(0.5, (now - ia[key]) / 1000) : 1 / 60;
+  ia[key] = now; return d;
+}
+function updateOpen(dt) {
+  dt = realDt('openAt');
+  ia.open += (ia.openTarget - ia.open) * (1 - Math.exp(-dt / IA.followTime));
+  if (ia.open > 0.002 && !ia.active) {
+    ia.active = true;
+    explodeAction.reset().setEffectiveWeight(1).play();
+    explodeAction.paused = true; explodeAction.time = 0;
+    hoverAction.crossFadeTo(explodeAction, IA.blend, false);
+  }
+  if (!ia.active) return;
+  explodeAction.time = ia.open * clipE;
+  ia.target = ia.openTarget > 0.5 || ia.open > 0.5 ? 'exploded' : 'assembled';
+  if (ia.openTarget === 0 && ia.open < 0.002) {
+    ia.open = 0; ia.active = false; ia.target = 'assembled';
+    hoverAction.reset().setEffectiveWeight(1).play();
+    explodeAction.crossFadeTo(hoverAction, IA.blend, false);
+  }
 }
 
 // one full turn; the drone opens first if it is closed (turning always happens open)
@@ -632,7 +655,7 @@ function startSpin(dir) {
 // keyboard / click test: steps through the interaction without a camera
 function iaStep() {
   ia.manual = true;
-  setTarget(ia.target === 'assembled' ? 'exploded' : 'assembled');
+  ia.openTarget = ia.openTarget > 0.5 ? 0 : 1;
 }
 
 // ── hint ────────────────────────────────────────────────────────────────────
@@ -654,9 +677,9 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (INTERACTIVE) iaStep(); else startShow(config.burst.testStrength, { x: 0.5, y: 0.62 });
   } else if (INTERACTIVE && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) {
-    ia.manual = true; startSpin(e.code === 'ArrowLeft' ? 'left' : 'right');
+    ia.manual = true; ia.yawTarget = yaw + (e.code === 'ArrowLeft' ? -1 : 1) * Math.PI / 4; // 45° per press
   } else if (INTERACTIVE && (e.code === 'Backspace' || e.code === 'Escape')) {
-    ia.manual = true; ia.homeReq = true; setTarget('assembled');
+    ia.manual = true; ia.homeReq = true; ia.openTarget = 0;
   }
 });
 window.addEventListener('pointerdown', () => {
@@ -680,20 +703,21 @@ function frame(time) {
     yaw += (alignYawTarget - yaw) * (1 - Math.exp(-dt / 0.45));
     yawSpeed = 0;
   } else if (INTERACTIVE) {
-    // full 360° turns (only with the drone open); hands joined → face the front again
-    const S = gesture.sig, now = performance.now();
-    // one hand above the head: keep doing full turns that way while it stays up
-    if (!ia.manual && S.turnDir && !ia.spin) startSpin(S.turnDir);
-    if (ia.spin) {
-      ia.spin.t += dt;
-      const u = Math.min(1, ia.spin.t / IA.spinDuration);
-      yaw = ia.spin.from + ia.spin.dir * Math.PI * 2 * easeIO(u);
-      if (u >= 1) { yaw = ia.spin.from + ia.spin.dir * Math.PI * 2; ia.spin = null; ia.spinUntil = now + IA.spinCooldownMs; }
-    } else if (ia.homeReq || (!ia.manual && (S.joinedNow || !S.presentNow))) {
-      const target = Math.round(yaw / (Math.PI * 2)) * Math.PI * 2;
-      yaw += (target - yaw) * (1 - Math.exp(-dt / IA.homeTime));
-      if (Math.abs(target - yaw) < 1e-3) { yaw = target; ia.homeReq = false; }
-    } else if (IA.rotationSpeed) yaw += THREE.MathUtils.degToRad(IA.rotationSpeed) * dt;
+    // touch-screen style turning: one hand raised, move it sideways → the drone turns with it,
+    // as far and as fast as the hand moves. Hands joined / nobody there → face the front again.
+    const S = gesture.sig, rdt = realDt('yawAt');
+    if (ia.yawTarget == null) ia.yawTarget = yaw;
+    if (!ia.manual && S.dragAccum) {
+      ia.yawTarget += THREE.MathUtils.degToRad(IA.dragGain) * S.dragAccum; S.dragAccum = 0; ia.homeReq = false;
+    }
+    const joined = S.gap != null && S.gap <= IA.gapClosed && !S.dragging;   // palms together (gap at the 'closed' end)
+    if (ia.homeReq || (!ia.manual && (joined || !S.presentNow))) {
+      ia.yawTarget = Math.round(yaw / (Math.PI * 2)) * Math.PI * 2;   // nearest "facing front"
+      // glide back, finishing the last degrees at a steady minimum speed (no slow creep at the end)
+      const diff = ia.yawTarget - yaw, step = Math.max(Math.abs(diff) * (1 - Math.exp(-rdt / IA.homeTime)), THREE.MathUtils.degToRad(60) * rdt);
+      yaw += Math.sign(diff) * Math.min(Math.abs(diff), step);
+      if (Math.abs(ia.yawTarget - yaw) < 1e-3) { yaw = ia.yawTarget; ia.homeReq = false; }
+    } else yaw += (ia.yawTarget - yaw) * (1 - Math.exp(-rdt / IA.followTime));
     yawSpeed = 0;
   } else {
     const targetSpeed = THREE.MathUtils.degToRad(showPhase === 'idle' || showPhase === 'return' ? config.idle.rotationSpeed : TL.showRotationSpeed);
@@ -732,7 +756,7 @@ function frame(time) {
   dust.update(dt, camera, viewH);
   // light theme renders directly so the white background stays exactly white (no tone mapping/bloom on it)
   if (LIGHT) renderer.render(scene, camera); else composer.render(dt);
-  debug.draw({ target: ia.target, spinning: !!ia.spin, spinDir: ia.spin ? ia.spin.dir : 0, yawDeg: yaw * 57.2958, showPhase: INTERACTIVE ? `${ia.state} · ${ia.target}${ia.active ? ` (clip ${ia.clipT.toFixed(2)}s)` : ''}` : showPhase, fps, size: `${viewW}x${viewH} @${renderer.getPixelRatio()}x` });
+  debug.draw({ open: ia.open, target: ia.target, spinning: !!ia.spin, spinDir: ia.spin ? ia.spin.dir : 0, yawDeg: yaw * 57.2958, showPhase: INTERACTIVE ? `${ia.state} · ${ia.target}${ia.active ? ` (open ${(ia.open * 100).toFixed(0)}%)` : ''}` : showPhase, fps, size: `${viewW}x${viewH} @${renderer.getPixelRatio()}x` });
 }
 
 // ── boot ────────────────────────────────────────────────────────────────────
@@ -771,6 +795,8 @@ async function boot() {
   }
   // expose for console tinkering / automated checks
   window.app = { THREE, scene, camera, renderer, gesture, config, startShow, get phase() { return showPhase; }, pivot, mixer, cam, animations: gltfData.animations, get ia() { return ia; }, get yaw() { return yaw; } };
-  if (config.diagnostics?.record) import('./recorder.js').then((mod) => mod.startRecorder(window.app, config.diagnostics));
+  // recordings are only kept on the local kiosk PC, never on a hosted site (privacy)
+  const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+  if (config.diagnostics?.record && isLocal) import('./recorder.js').then((mod) => mod.startRecorder(window.app, config.diagnostics));
 }
 boot();
