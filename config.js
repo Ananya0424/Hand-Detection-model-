@@ -21,6 +21,8 @@ export default {
     openHoldMs: 200,         // hands must stay open this long before the drone opens
     closeHoldMs: 150,        // hands must stay closed this long before the drone closes
     blobCenter: 0.45,        // ONE detected hand this close to the body's centre = palms together ...
+    blobWristMax: 0.6,       // ... and (if the body model sees both wrists) both wrists this close to it
+    blobWristVisibility: 0.5,
     blobHoldMs: 300,         // ... held still this long ...
     blobAfterSwipeMs: 1500,  // ... and not right after a swipe
     blobMaxSpeed: 0.8,       // ... and moving slower than this (net, shoulder widths/s); a moving lone hand is a swipe
@@ -37,8 +39,9 @@ export default {
     // Turning (only with the drone open; it opens first if needed): keep one hand down and move the
     // other hand out to your left or right side → one full 360° turn that way. Bring the hand back
     // toward the middle before the next turn. Distances in shoulder widths from the body's centre.
-    turnZone: 0.9,           // hand farther out than this = "out to the side" → turn
-    turnRearm: 0.6,          // hand back within this = ready for the next turn
+    turnZone: 0.6,           // hand farther out than this = "out to the side" → turn
+    turnHoldMs: 0,           // how long the hand must stay in the zone (0 = turn at once; raise if noise causes turns)
+    turnRearm: 0.35,         // hand back within this = ready for the next turn
     swipeGapMs: 400,         // the hand may be lost this long (motion blur) without losing track
     lowHandGap: 0.8,         // with both hands seen, one this much lower counts as 'down'
     handsOnlyMs: 2000,       // keep using hands this long after the body was lost

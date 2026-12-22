@@ -475,7 +475,14 @@ export class GestureInput extends EventTarget {
         if (otherOut && Math.abs(off) > 0.5) return { dnI: 2.0, iSrc: 'hand+elbow', single: null };
       }
       const single = { x: pp.x, y: pp.y, u: off };
-      if (Math.abs(off) < (I.blobCenter ?? 0.45)) return { dnI: 0.3, iSrc: 'one-blob', single }; // palms together look like one hand
+      // palms together look like ONE hand in the middle. When the body model can see both wrists,
+      // they must both be next to it (one hand with the other arm down is not "joined").
+      let bothWristsNear = true;
+      if (pose && Math.min(pose.lw.v, pose.rw.v) >= (I.blobWristVisibility ?? 0.5)) {
+        const far = Math.max(Math.hypot(pose.lw.x - pp.x, pose.lw.y - pp.y), Math.hypot(pose.rw.x - pp.x, pose.rw.y - pp.y)) / sw;
+        bothWristsNear = far <= (I.blobWristMax ?? 0.6);
+      }
+      if (Math.abs(off) < (I.blobCenter ?? 0.45) && bothWristsNear) return { dnI: 0.3, iSrc: 'one-blob', single };
       return { dnI: null, iSrc: 'one-hand', single };
     }
     if (pose && performance.now() - (this.lastHandAt ?? -1e9) > (I.poseAfterHandMs ?? 1500)
@@ -552,7 +559,9 @@ export class GestureInput extends EventTarget {
       s.singleAt = now; s.oneHand = 'single';
       const u = single.u;                                   // + = toward the person's left
       if (Math.abs(u) < I.turnRearm) s.turnArmed = true;
-      else if (s.turnArmed && Math.abs(u) > I.turnZone) { s.swipe = { dir: u > 0 ? 'left' : 'right', at: now }; s.turnArmed = false; }
+      const zone = Math.abs(u) > I.turnZone ? (u > 0 ? 'left' : 'right') : null;
+      if (zone !== s.zone) { s.zone = zone; s.zoneSince = now; }
+      if (s.turnArmed && zone && now - s.zoneSince >= I.turnHoldMs) { s.swipe = { dir: zone, at: now }; s.turnArmed = false; }
     } else if (now - (s.singleAt ?? -1e9) > I.swipeGapMs) { s.oneHand = null; if (now - (s.singleAt ?? -1e9) > 1000) s.turnArmed = false; }
     s.joinedNow = heldRaw && s.cand === 'closed';           // palms together right now → face the front
   }
