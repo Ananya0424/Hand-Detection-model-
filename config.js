@@ -26,6 +26,7 @@ export default {
     blobHoldMs: 300,         // ... held still this long ...
     blobAfterSwipeMs: 1500,  // ... and not right after a swipe
     blobMaxSpeed: 0.8,       // ... and moving slower than this (net, shoulder widths/s); a moving lone hand is a swipe
+    reachX: 2.6,             // hands farther than this from the person's centre (shoulder widths) belong to someone else
     palmToShoulder: 0.4,     // palm length ÷ shoulder width (hands are the ruler when visible)
     poseAfterHandMs: 1500,   // ... and only if no hand was detected for this long
     poseOnlyVisibility: 0.75,// with no hands detected, use body wrists only if they are this clearly visible
@@ -143,7 +144,7 @@ export default {
     togetherHoldMs: 220,     // how long hands must stay together to arm
     separationWindowMs: 1400,// after leaving "together", must reach apart within this time
     smoothingMs: 45,         // low-pass time constant for the distance signal
-    minShoulderWidth: 0.07,  // ignore people whose shoulder width < this fraction of the image width (too far)
+    minShoulderWidth: 0.04,  // people narrower than this share of the image width are ignored (full body at a distance ≈ 0.06–0.10)
     minWristVisibility: 0.35,// pose wrist visibility needed to trust pose wrists
     handMatchRadius: 0.9,    // a detected hand belongs to the person if within this many shoulder widths of their pose wrist
     lostTrackingMs: 700,     // no person for this long → disarm (must join hands again)

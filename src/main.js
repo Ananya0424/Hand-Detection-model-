@@ -623,6 +623,8 @@ function startSpin(dir) {
   ia.lastSpinDir = d;
   setTarget('exploded');
   ia.spin = { from: yaw, t: 0, dir: dir === 'left' ? -1 : 1 };
+  // the turn opened the drone: forget the old hand state so joining the palms again closes it
+  gesture.sig.hand = null; gesture.sig.cand = null; ia.lastHand = null;
 }
 
 // keyboard / click test: steps through the interaction without a camera

@@ -455,7 +455,8 @@ export class GestureInput extends EventTarget {
       if (handSw > 0) sw = handSw;
     }
     this.scale = sw;
-    const det = palms.filter((pm) => Math.abs(pm.x - midX) < 4 * sw && (body.noseV < 0.5 || pm.y > body.noseY - 3 * sw));
+    // only hands within arm's reach of this person (arm ≈ 1.8 shoulder widths + half the shoulders)
+    const det = palms.filter((pm) => Math.abs(pm.x - midX) < (I.reachX ?? 2.6) * sw && (body.noseV < 0.5 || pm.y > body.noseY - 3 * sw));
     if (det.length) this.lastHandAt = performance.now();
     const U = (pp) => ((pp.x - midX) * dirL) / sw;                    // + = toward the person's left
     if (det.length >= 2) {
