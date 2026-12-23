@@ -4,7 +4,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 export default {
   // shown in the camera view (D). Change it with every update: open pages reload themselves to the new version
-  version: '2026-12-23 v7 (hands out of picture stay open)',
+  version: '2026-12-23 v8 (still hand = still drone)',
   autoUpdate: true,        // check for a new version every minute; reload when nobody is in front of the camera
   // 'interactive': hands control the drone live (see `interactive` below).
   // 'show': one gesture plays a timed show (see `timeline`).
@@ -62,7 +62,8 @@ export default {
     wristToHandA: 1.65, wristToHandB: -0.77,  // wrist gap → hand gap (fitted on real recordings)           // sideways gap at or below which the palms count as joined → original position
     dragGain: 220,           // degrees of turn per shoulder width the raised hand moves sideways
     followTime: 0.03,        // how closely the drone follows the hands (s); smaller = faster, more jitter
-    dragSmoothingMs: 40,
+    dragDeadband: 0.06,      // raised-hand wobble below this (shoulder widths) is ignored: a still hand keeps the drone still
+    gapDeadband: 0.08,       // the same for the gap between the hands (opening)
     keepOpenGap: 1.5,        // hands that vanish at least this far apart left the picture wide open → the drone stays open
     gapHoldMs: 1000,         // no hands and no wrists this long → the drone closes to its original form (blur during fast moves lasts < 0.5 s)
     spinDuration: 1.4,       // seconds for one full turn
@@ -129,6 +130,8 @@ export default {
     width: 1280,
     height: 720,
     frameRate: 30,
+    fastShutterMs: 8,        // shorter exposure = less blur on fast hands (camera's auto was ~15.6 ms). 0 = camera auto. Key F toggles
+    fastShutterBrightness: 20, // brighten the picture a little to make up for the shorter exposure
     mirror: true,            // the user sees themselves mirrored (natural left/right)
     restartDelayMs: 1500,    // retry delay if the camera disconnects
   },

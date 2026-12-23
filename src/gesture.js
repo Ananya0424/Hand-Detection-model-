@@ -160,6 +160,8 @@ export class GestureInput extends EventTarget {
         const pick = (o) => Object.fromEntries(['exposureMode', 'exposureTime', 'exposureCompensation', 'brightness', 'frameRate'].filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
         this.cameraInfo = { size: `${s.width}x${s.height}`, askedFps: s.frameRate, caps: pick(c), now: pick(s) };
       } catch { this.cameraInfo = null; }
+      this.track = track;
+      if (this.cfg.camera.fastShutterMs) this.setFastShutter(true);
       this.setStatus(`camera: ${track.label} ${s.width}x${s.height}@${Math.round(s.frameRate || 0)}`);
       this.watchDevices();
     } catch (err) {
@@ -266,12 +268,30 @@ export class GestureInput extends EventTarget {
     });
   }
 
+  /** Short exposure = less blur on moving hands (picture a bit darker). Only if the camera allows it. */
+  async setFastShutter(on) {
+    const t = this.track, c = t?.getCapabilities ? t.getCapabilities() : {};
+    if (!t || !(c.exposureMode || []).includes('manual') || !c.exposureTime) { this.shutter = 'auto (camera has no manual exposure)'; return; }
+    try {
+      if (on) {
+        const ms = this.cfg.camera.fastShutterMs, et = Math.min(c.exposureTime.max, Math.max(c.exposureTime.min, ms * 10)); // Chrome units: 100 µs
+        const adv = { exposureMode: 'manual', exposureTime: et };
+        if (c.brightness && this.cfg.camera.fastShutterBrightness != null) adv.brightness = Math.min(c.brightness.max, this.cfg.camera.fastShutterBrightness);
+        await t.applyConstraints({ advanced: [adv] });
+        this.shutter = `fast ${(et / 10).toFixed(1)} ms`;
+      } else {
+        await t.applyConstraints({ advanced: [{ exposureMode: 'continuous', ...(c.brightness ? { brightness: 0 } : {}) }] });
+        this.shutter = 'auto';
+      }
+    } catch (err) { this.shutter = `auto (${err.name || err})`; }
+  }
+
   pump() {
     const minGap = 1000 / this.cfg.vision.maxFps;
     const onFrame = () => {
       schedule();
       const tNow = performance.now();
-      if (this.lastFrameAt) this.camFps += ((1000 / Math.max(1, tNow - this.lastFrameAt)) - (this.camFps || 0)) * 0.1;
+      if (this.lastFrameAt) this.camFps = (this.camFps || 0) + ((1000 / Math.max(1, tNow - this.lastFrameAt)) - (this.camFps || 0)) * 0.1;
       this.lastFrameAt = tNow;
       const v = this.video;
       if (!v.videoWidth || this.mode === 'starting' || this.mode === 'failed') return;
@@ -623,6 +643,27 @@ export class GestureInput extends EventTarget {
     else if (!rz && now - s.raiseSince >= I.lowerHoldMs) s.turnDir = null;
     s.joinedNow = heldRaw && s.cand === 'closed';           // palms together right now → face the front
     // ── touch-screen style signals ──
+    // dead zone for the gap: hands held still → the opening stays exactly where it is
+    // the dead zone removes the wobble, so the gap needs (almost) no extra smoothing = no extra delay
+    const kg = (I.gapSmoothingMs ?? 0) > 0 ? 1 - Math.exp(-(dt * 1000) / I.gapSmoothingMs) : 1;
+    const deadZone = (v) => {
+      const db = I.gapDeadband ?? 0.08, restMs = I.restMs ?? 100;
+      if (s.gap === 0) { s.gapRestVal = null; s.gapHist = []; }
+      // resting hands: the opening is frozen until they really move (wobble ignored)
+      if (s.gapRestVal != null) {
+        if (Math.abs(v - s.gapRestVal) <= db) return s.gapRestVal;
+        s.gapRestVal = null; s.gapMovedAt = now; s.gapHist = [];
+      }
+      // moving hands: follow them exactly
+      const prev = s.gapHist?.length ? s.gapHist[s.gapHist.length - 1] : null;
+      s.gapHist = (s.gapHist || []).concat(v).slice(-4);
+      if (prev == null || Math.abs(v - prev) > db * 0.5) s.gapMovedAt = now;
+      if (now - (s.gapMovedAt ?? now) > restMs && s.gapHist.length >= 3) {
+        s.gapRestVal = s.gapHist.reduce((a, b) => a + b, 0) / s.gapHist.length;   // came to rest: freeze at the average
+        return s.gapRestVal;
+      }
+      return v;
+    };
     // gap: how far apart the hands are (shoulder widths); joined palms seen as one hand = 0
     if (m.iSrc === 'one-blob' && raw === 'closed') { s.blobRun = (s.blobRun || 0) + 1; if (s.blobRun >= (I.blobFrames ?? 2)) s.gap = 0; }
     else {
@@ -630,13 +671,13 @@ export class GestureInput extends EventTarget {
       // estimate of the hand gap from the wrists (fitted on real recordings: hand ≈ 1.65·wrist − 0.77)
       const est = m.wristGapX == null ? null : (I.wristToHandA ?? 1.65) * m.wristGapX + (I.wristToHandB ?? -0.77);
       if (m.gapX != null) {
-        s.gapXSeen = now; s.gx = s.gx == null ? m.gapX : s.gx + (m.gapX - s.gx) * k; s.gap = s.gx;
+        s.gapXSeen = now; s.gx = s.gx == null ? m.gapX : s.gx + (m.gapX - s.gx) * kg; s.gap = deadZone(s.gx);
         // remember how far the estimate is off for this person, so switching sources doesn't jump
         if (est != null) s.wristOff = s.wristOff == null ? m.gapX - est : s.wristOff + (m.gapX - est - s.wristOff) * 0.2;
       } else if (est != null && m.iSrc !== 'raised' && m.iSrc !== 'one-blob') {
         // hands lost for a moment (blur while moving): follow the wrists
         const g2 = Math.max(0, est + (s.wristOff ?? 0));
-        s.gapXSeen = now; s.gx = s.gx == null ? g2 : s.gx + (g2 - s.gx) * k; s.gap = s.gx; s.gapFromWrists = true;
+        s.gapXSeen = now; s.gx = s.gx == null ? g2 : s.gx + (g2 - s.gx) * kg; s.gap = deadZone(s.gx); s.gapFromWrists = true;
       }
     }
     if (m.gapX != null) s.gapFromWrists = false;
@@ -650,11 +691,24 @@ export class GestureInput extends EventTarget {
     s.dragging = !!s.turnDir;
     if (s.dragging && m.raisePt) {
       const x = m.raisePt.x / m.raisePt.sw;
-      if (s.dragX == null) s.dragX = x;
-      const sm = s.dragX + (x - s.dragX) * (1 - Math.exp(-(dt * 1000) / (I.dragSmoothingMs ?? 40)));
-      const d = s.dragX - sm;                              // image +x·dirL = person's left, so left→right is negative
-      if (Math.abs(x - s.dragX) > (I.dragJump ?? 1.5)) s.dragX = x; // the detector swapped hands: no jump
-      else { s.dragAccum = (s.dragAccum || 0) + d; s.dragX = sm; }
+      // dead zone: the detector's wobble on a still hand (≈0.03 shoulder widths a frame) is ignored;
+      // real movement beyond it is followed 1:1 — hand stops → drone stops, hand fast → drone fast
+      const db = I.dragDeadband ?? 0.07;
+      if (s.dragX == null || Math.abs(x - s.dragX) > (I.dragJump ?? 1.5)) { s.dragX = x; s.dragHist = [x]; }   // start, or the detector swapped hands
+      else {
+        let moved = 0;
+        if (x > s.dragX + db) { moved = x - (s.dragX + db); s.dragX = x - db; }
+        else if (x < s.dragX - db) { moved = x - (s.dragX - db); s.dragX = x + db; }
+        s.dragHist = (s.dragHist || []).concat(x).slice(-4);
+        if (moved) { s.dragMovedAt = now; s.dragRest = false; }
+        else if (now - (s.dragMovedAt ?? 0) > (I.restMs ?? 100)) {
+          // the hand came to rest: centre the dead zone on where it is (average of the last frames),
+          // so its wobble either way is absorbed and the drone stays exactly still
+          if (!s.dragRest) { s.dragRest = true; s.dragX = s.dragHist.reduce((a, b) => a + b, 0) / s.dragHist.length; }
+          else s.dragX += (x - s.dragX) * (I.restCentring ?? 0.05);
+        }
+        s.dragAccum = (s.dragAccum || 0) - moved;           // image +x·dirL = person's left, so left→right is negative
+      }
     } else if (!s.dragging) s.dragX = null;           // hand lost for a moment: keep the reference
   }
 

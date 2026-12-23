@@ -726,6 +726,7 @@ const debug = new DebugView(stageEl, gesture, config);
 
 window.addEventListener('keydown', (e) => {
   if (e.code === config.keys.debug && config.display.allowDebug) debug.toggle();
+  else if (e.code === 'KeyF' && config.display.allowDebug) gesture.setFastShutter(!(gesture.shutter || '').startsWith('fast'));   // test: fast / auto shutter
   else if (e.code === config.keys.test) {
     e.preventDefault();
     if (INTERACTIVE) iaStep(); else startShow(config.burst.testStrength, { x: 0.5, y: 0.62 });
