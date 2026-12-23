@@ -154,6 +154,12 @@ export class GestureInput extends EventTarget {
       this.lastFrameAt = performance.now();
       const s = track.getSettings();
       this.cameraName = track.label;
+      // what the camera can do (exposure = the main cause of motion blur), for the camera view and the recording
+      try {
+        const c = track.getCapabilities ? track.getCapabilities() : {};
+        const pick = (o) => Object.fromEntries(['exposureMode', 'exposureTime', 'exposureCompensation', 'brightness', 'frameRate'].filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
+        this.cameraInfo = { size: `${s.width}x${s.height}`, askedFps: s.frameRate, caps: pick(c), now: pick(s) };
+      } catch { this.cameraInfo = null; }
       this.setStatus(`camera: ${track.label} ${s.width}x${s.height}@${Math.round(s.frameRate || 0)}`);
       this.watchDevices();
     } catch (err) {
@@ -264,7 +270,9 @@ export class GestureInput extends EventTarget {
     const minGap = 1000 / this.cfg.vision.maxFps;
     const onFrame = () => {
       schedule();
-      this.lastFrameAt = performance.now();
+      const tNow = performance.now();
+      if (this.lastFrameAt) this.camFps += ((1000 / Math.max(1, tNow - this.lastFrameAt)) - (this.camFps || 0)) * 0.1;
+      this.lastFrameAt = tNow;
       const v = this.video;
       if (!v.videoWidth || this.mode === 'starting' || this.mode === 'failed') return;
       const w = v.videoWidth, h = v.videoHeight;
@@ -633,7 +641,9 @@ export class GestureInput extends EventTarget {
     }
     if (m.gapX != null) s.gapFromWrists = false;
     if (m.gapX == null && (m.wristGapX == null || m.iSrc === 'raised')) s.gx = null;
-    if (now - (s.gapXSeen ?? -1e9) > (I.gapHoldMs ?? 1500) && s.gap !== 0) s.gap = null;
+    // nothing seen for a while: hands that vanished WIDE apart went out of the picture (keep it open);
+    // hands that vanished near the body were joined out of sight or dropped (→ original)
+    if (now - (s.gapXSeen ?? -1e9) > (I.gapHoldMs ?? 1500) && s.gap !== 0 && !(s.gap != null && s.gap >= (I.keepOpenGap ?? 1.5))) s.gap = null;
     s.raising = !!m.raise || !!s.turnDir;                 // one hand up: turning mode
     // drag: while one hand is held up, how far it moved sideways since the last frame
     // (+ = toward the person's right, in shoulder widths)

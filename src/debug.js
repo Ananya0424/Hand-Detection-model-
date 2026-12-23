@@ -137,7 +137,7 @@ export class DebugView {
       ['STATE', `hand gap ${S.gap == null ? '—' : f(S.gap)}   (closed ≤ ${I.gapClosed}, fully open ≥ ${I.gapOpen})${S.gap === 0 ? '  · palms joined' : ''}`, '#ffffff'],
       ['TURN', S.dragging ? 'hand raised: move it left / right and the drone turns with it' : p?.raise ? 'hand above head… (hold it)' : 'raise ONE hand above your head, then move it sideways to turn', '#ffb347'],
       ['VERSION', `${this.cfg.version || '?'}`, '#7fdcff'],
-      ['CAMERA', `${p?.found ? `you fill ${f(p.swNorm * 100, 0)}% of the width${p.handsOnly ? ' (body lost, hands only)' : ''}` : 'no person'} · hands ${f(g.handMs, 0)} ms · ${f(g.detFps, 0)} fps`, '#aaaaaa'],
+      ['CAMERA', `${p?.found ? `you fill ${f(p.swNorm * 100, 0)}% of the width${p.handsOnly ? ' (body lost, hands only)' : ''}` : 'no person'} · camera ${f(g.camFps || 0, 0)} fps · updates ${f(g.detFps, 0)}/s · hands ${f(g.handMs, 0)} ms`, '#aaaaaa'],
     ];
     let y = y0 + vh + 44 * u;
     ctx.fillStyle = 'rgba(0,0,0,0.72)';

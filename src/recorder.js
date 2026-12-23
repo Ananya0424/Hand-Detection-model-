@@ -19,6 +19,8 @@ export function startRecorder(app, cfg) {
         dnI: r3(m.dnI), src: m.iSrc, hl: m.hl && m.hl.src, hr: m.hr && m.hr.src, hm: m.handsMatched,
         cR: m.crossR ? 1 : 0, cL: m.crossL ? 1 : 0,
         sdn: r3(s.dn), hand: s.hand, cand: s.cand, one: s.oneHand, swipe: s.swipe && s.swipe.dir, swipeAt: s.swipe && r3(s.swipe.at / 1000), join: s.joinedNow ? 1 : 0,
+        camFps: r3(g.camFps || 0), ver: app.config.version,
+        ...(!g._camInfoLogged && g.cameraInfo ? (g._camInfoLogged = true, { camInfo: g.cameraInfo }) : {}),
         open: r3(app.ia.open), gap: s.gap == null ? null : r3(s.gap),
         raise: m.raise || null, turnDir: s.turnDir || null, headY: r3(g.headY), scale: r3(g.scale),
         target: app.ia.target, yaw: Math.round(app.yaw * 57.3),

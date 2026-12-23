@@ -4,7 +4,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 export default {
   // shown in the camera view (D). Change it with every update: open pages reload themselves to the new version
-  version: '2026-12-23 v6 (no freezing)',
+  version: '2026-12-23 v7 (hands out of picture stay open)',
   autoUpdate: true,        // check for a new version every minute; reload when nobody is in front of the camera
   // 'interactive': hands control the drone live (see `interactive` below).
   // 'show': one gesture plays a timed show (see `timeline`).
@@ -63,6 +63,7 @@ export default {
     dragGain: 220,           // degrees of turn per shoulder width the raised hand moves sideways
     followTime: 0.03,        // how closely the drone follows the hands (s); smaller = faster, more jitter
     dragSmoothingMs: 40,
+    keepOpenGap: 1.5,        // hands that vanish at least this far apart left the picture wide open → the drone stays open
     gapHoldMs: 1000,         // no hands and no wrists this long → the drone closes to its original form (blur during fast moves lasts < 0.5 s)
     spinDuration: 1.4,       // seconds for one full turn
     spinCooldownMs: 100,     // pause between full turns
