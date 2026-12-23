@@ -424,13 +424,13 @@ export class GestureInput extends EventTarget {
     const nose = P(p, 0);
     const body = { sw, midX, dirL, shoulderY, noseY: nose.y, noseV: nose.v, at: performance.now() };
     this.lastBody = body;
-    let single, raise, raisePt;
-    ({ dnI, iSrc, single, raise, raisePt } = this.readHands(hands, body, w, h, {
+    let single, raise, raisePt, gapX = null;
+    ({ dnI, iSrc, single, raise, raisePt, gapX = null } = this.readHands(hands, body, w, h, {
       elbowL: P(p, L_ELBOW), elbowR: P(p, R_ELBOW), shL: P(p, L_SHOULDER), shR: P(p, R_SHOULDER),
       lw, rw, posePalmL, posePalmR,
     }));
     return {
-      hl, hr, dnI, iSrc, crossR, crossL, midX, dirL, single, raise, raisePt,
+      hl, hr, dnI, gapX, iSrc, crossR, crossL, midX, dirL, single, raise, raisePt,
       relHigh: Math.min(hl.rel, hr.rel), relLow: Math.max(hl.rel, hr.rel),
       found: true, people: poses.length, idx: best.idx, sw, swNorm: sw / w,
       dn: d == null ? null : d / sw, source, handsMatched: matched.length,
@@ -497,13 +497,15 @@ export class GestureInput extends EventTarget {
     }
     this.headY = headY;
     const R = (o) => ({ ...o, raise, raisePt });
+    if (raise) return R({ dnI: null, gapX: null, iSrc: 'raised', single: null });  // turning: ignore the other hand
     const U = (pp) => ((pp.x - midX) * dirL) / sw;                    // + = toward the person's left
     if (det.length >= 2) {
       const [hi, lo] = det[0].y < det[1].y ? [det[0], det[1]] : [det[1], det[0]];
       const dnI = Math.hypot(hi.x - lo.x, hi.y - lo.y) / sw;
+      const gapX = Math.abs(hi.x - lo.x) / sw;            // sideways only: lifting one hand doesn't count as opening
       // one hand clearly lower (resting) → the higher one can swipe
       const single = (lo.y - hi.y) / sw > (I.lowHandGap ?? 0.8) ? { x: hi.x, y: hi.y, u: U(hi) } : null;
-      return R({ dnI, iSrc: 'hands', single });
+      return R({ dnI, gapX, iSrc: 'hands', single });
     }
     if (det.length === 1) {
       const pp = det[0], off = U(pp);
@@ -512,7 +514,7 @@ export class GestureInput extends EventTarget {
         const otherElbow = off > 0 ? pose.elbowR : pose.elbowL, otherSh = off > 0 ? pose.shR : pose.shL;
         const otherOut = otherElbow.v > 0.6 && (otherElbow.y - body.shoulderY) / sw < (I.elbowUpLine ?? 0.35)
           && Math.abs(otherElbow.x - midX) > Math.abs(otherSh.x - midX) + 0.3 * sw;
-        if (otherOut && Math.abs(off) > 0.5) return R({ dnI: 2.0, iSrc: 'hand+elbow', single: null });
+        if (otherOut && Math.abs(off) > 0.5) return R({ dnI: 2.0, gapX: 2.0, iSrc: 'hand+elbow', single: null });
       }
       const single = { x: pp.x, y: pp.y, u: off };
       // palms together look like ONE hand in the middle. When the body model can see both wrists,
@@ -601,19 +603,24 @@ export class GestureInput extends EventTarget {
     // ── touch-screen style signals ──
     // gap: how far apart the hands are (shoulder widths); joined palms seen as one hand = 0
     if (m.iSrc === 'one-blob' && raw === 'closed') { s.blobRun = (s.blobRun || 0) + 1; if (s.blobRun >= (I.blobFrames ?? 2)) s.gap = 0; }
-    else { s.blobRun = 0; if (!lone && s.dn != null) s.gap = s.dn; }
-    if (s.dn == null && !lone && now - (s.gapSeen ?? -1e9) > (I.gapHoldMs ?? 1500)) s.gap = null;
+    else {
+      s.blobRun = 0;
+      if (m.gapX != null) { s.gapXSeen = now; s.gx = s.gx == null ? m.gapX : s.gx + (m.gapX - s.gx) * k; s.gap = s.gx; }
+    }
+    if (m.gapX == null) s.gx = null;
+    if (now - (s.gapXSeen ?? -1e9) > (I.gapHoldMs ?? 1500) && s.gap !== 0) s.gap = null;
+    s.raising = !!m.raise || !!s.turnDir;                 // one hand up: turning mode
     // drag: while one hand is held up, how far it moved sideways since the last frame
     // (+ = toward the person's right, in shoulder widths)
-    s.dragging = !!s.turnDir && !!m.raisePt;
-    if (s.dragging) {
+    s.dragging = !!s.turnDir;
+    if (s.dragging && m.raisePt) {
       const x = m.raisePt.x / m.raisePt.sw;
       if (s.dragX == null) s.dragX = x;
       const sm = s.dragX + (x - s.dragX) * (1 - Math.exp(-(dt * 1000) / (I.dragSmoothingMs ?? 40)));
       const d = s.dragX - sm;                              // image +x·dirL = person's left, so left→right is negative
       if (Math.abs(x - s.dragX) > (I.dragJump ?? 1.5)) s.dragX = x; // the detector swapped hands: no jump
       else { s.dragAccum = (s.dragAccum || 0) + d; s.dragX = sm; }
-    } else s.dragX = null;
+    } else if (!s.dragging) s.dragX = null;           // hand lost for a moment: keep the reference
   }
 
   update(m, now) {

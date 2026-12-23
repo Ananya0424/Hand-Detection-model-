@@ -4,7 +4,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 export default {
   // shown in the camera view (D). Change it with every update: open pages reload themselves to the new version
-  version: '2026-12-23 v3 (smooth opening)',
+  version: '2026-12-23 v4 (smooth + fast, turn closed)',
   autoUpdate: true,        // check for a new version every minute; reload when nobody is in front of the camera
   // 'interactive': hands control the drone live (see `interactive` below).
   // 'show': one gesture plays a timed show (see `timeline`).
@@ -39,7 +39,7 @@ export default {
     minAgreement: 0.6,       // a new hand state must show up in this share of frames while it is held
     lostMs: 3000,            // nobody seen this long → drone rebuilds
     dropoutMs: 300,          // ride over detection gaps shorter than this
-    smoothingMs: 40,         // smoothing of the hand gap
+    smoothingMs: 30,         // smoothing of the hand gap
     wristVisibility: 0.5,    // pose wrists below this visibility count as not seen
     chestLine: 0.5,          // (used only to accept wrists that leave the frame at the sides)
     // Turning (the drone opens to turn): raise ONE hand above your head → full turns that way
@@ -55,9 +55,10 @@ export default {
     handsOnlyMs: 2000,       // keep using hands this long after the body was lost
     // Touch-screen style control (the drone follows the hands directly)
     gapClosed: 0.5,          // hand gap (shoulder widths) at or below which the drone is closed (original)
-    gapOpen: 2.5,            // gap at which it is fully open; in between it opens step by step
-    dragGain: 180,           // degrees of turn per shoulder width the raised hand moves sideways
-    followTime: 0.06,        // how closely the drone follows the hands (s); smaller = faster, more jitter
+    gapOpen: 2.2,            // sideways gap at which it is fully open; in between it opens step by step
+    joinGap: 0.35,           // sideways gap at or below which the palms count as joined → original position
+    dragGain: 220,           // degrees of turn per shoulder width the raised hand moves sideways
+    followTime: 0.03,        // how closely the drone follows the hands (s); smaller = faster, more jitter
     dragSmoothingMs: 40,
     gapHoldMs: 1500,         // hands out of view this long → forget the gap (the opening stays where it is)
     spinDuration: 1.4,       // seconds for one full turn
@@ -133,14 +134,14 @@ export default {
     useWorker: true,         // run detection off the render thread (keeps 60fps)
     parallelWorkers: true,   // pose and hand models in separate workers, each at its own pace (faster)
     handMaxAgeMs: 160,       // combine a pose frame with hand results at most this old
-    handDelegate: 'CPU',     // hands on CPU so pose has the GPU to itself ('GPU' to share it)
-    handMaxFps: 25,          // hand model rate (pose is the main signal; hands refine it)
+    handDelegate: 'GPU',     // hands on the graphics card: ~2× faster than CPU (falls back to CPU if unavailable)
+    handMaxFps: 30,          // hand model rate (pose is the main signal; hands refine it)
     delegate: 'GPU',         // 'GPU' or 'CPU'
     poseModel: 'models/pose_landmarker_lite.task', // or models/pose_landmarker_full.task (more accurate, slower)
     handModel: 'models/hand_landmarker.task',
     wasmPath: 'vendor/mediapipe/wasm',
     numPoses: 2,             // track up to N people, then use the nearest
-    numHands: 4,             // look for up to 4 hands so the visitor's hands still get found when others are in view
+    numHands: 2,             // 2 = fastest (more makes the detector search for new hands on every frame)
     minPoseDetectionConfidence: 0.5,
     minPosePresenceConfidence: 0.5,
     minPoseTrackingConfidence: 0.5,

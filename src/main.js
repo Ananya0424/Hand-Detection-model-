@@ -642,7 +642,7 @@ function updateInteractive(dt) {
     // touch-screen style: the opening follows the gap between the hands
     //   palms joined → 0 (original), a little apart → a little open, arms wide → fully open
     if (!S.presentNow) ia.openTarget = 0;                           // nobody there → back to original
-    else if (S.dragging) { /* turning with one raised hand: keep the opening as it is */ }
+    else if (S.raising) ia.openTarget = 0;                         // turning with one raised hand: drone closed
     else if (S.gap != null) ia.openTarget = THREE.MathUtils.clamp((S.gap - IA.gapClosed) / (IA.gapOpen - IA.gapClosed), 0, 1);
   }
   updateOpen(dt);
@@ -655,9 +655,27 @@ function realDt(key) {
   const now = performance.now(), d = ia[key] ? Math.min(0.5, (now - ia[key]) / 1000) : 1 / 60;
   ia[key] = now; return d;
 }
+// Camera results arrive in steps (10–30 per second). Instead of jumping to each new value and
+// waiting, glide toward it at a steady speed over one camera interval: smooth continuous motion
+// that is only one camera frame behind the hands.
+function glide(g, target, dt) {
+  const now = performance.now();
+  if (g.target !== target) {
+    if (g.target != null && g.changedAt) g.interval += (Math.min(160, Math.max(25, now - g.changedAt)) - g.interval) * 0.3;
+    g.target = target; g.changedAt = now; g.from = g.value; g.t = 0;
+  }
+  g.t += dt;
+  const u = Math.min(1, g.t / (g.interval / 1000));
+  const lin = g.from + (target - g.from) * u;
+  g.value += (lin - g.value) * (1 - Math.exp(-dt / IA.followTime));   // tiny rounding of the corners
+  return g.value;
+}
+const openGlide = { value: 0, from: 0, target: 0, t: 0, interval: 60, changedAt: 0 };
+const yawGlide = { value: 0, from: 0, target: 0, t: 0, interval: 60, changedAt: 0 };
 function updateOpen(dt) {
   dt = realDt('openAt');
-  ia.open += (ia.openTarget - ia.open) * (1 - Math.exp(-dt / IA.followTime));
+  openGlide.value = ia.open;
+  ia.open = THREE.MathUtils.clamp(glide(openGlide, ia.openTarget, dt), 0, 1);
   if (ia.open > 0.002 && !ia.active) {
     ia.active = true;
     explodeAction.reset().setEffectiveWeight(1).play();
@@ -744,14 +762,14 @@ function frame(time) {
     if (!ia.manual && S.dragAccum) {
       ia.yawTarget += THREE.MathUtils.degToRad(IA.dragGain) * S.dragAccum; S.dragAccum = 0; ia.homeReq = false;
     }
-    const joined = S.gap != null && S.gap <= IA.gapClosed && !S.dragging;   // palms together (gap at the 'closed' end)
+    const joined = !S.raising && S.gap != null && S.gap <= (IA.joinGap ?? 0.35);   // palms together → original position
     if (ia.homeReq || (!ia.manual && (joined || !S.presentNow))) {
       ia.yawTarget = Math.round(yaw / (Math.PI * 2)) * Math.PI * 2;   // nearest "facing front"
       // glide back, finishing the last degrees at a steady minimum speed (no slow creep at the end)
       const diff = ia.yawTarget - yaw, step = Math.max(Math.abs(diff) * (1 - Math.exp(-rdt / IA.homeTime)), THREE.MathUtils.degToRad(60) * rdt);
       yaw += Math.sign(diff) * Math.min(Math.abs(diff), step);
       if (Math.abs(ia.yawTarget - yaw) < 1e-3) { yaw = ia.yawTarget; ia.homeReq = false; }
-    } else yaw += (ia.yawTarget - yaw) * (1 - Math.exp(-rdt / IA.followTime));
+    } else { yawGlide.value = yaw; yaw = glide(yawGlide, ia.yawTarget, rdt); }
     yawSpeed = 0;
   } else {
     const targetSpeed = THREE.MathUtils.degToRad(showPhase === 'idle' || showPhase === 'return' ? config.idle.rotationSpeed : TL.showRotationSpeed);

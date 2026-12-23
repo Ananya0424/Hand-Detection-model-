@@ -7,7 +7,7 @@ A hand-controlled drone for a Holobox. The drone floats in the centre, gently mo
 | palms **completely joined** | original position: closed, facing front |
 | hands **a little apart** | opens a little; the wider the hands, the more it opens (follows the hands as fast as they move) |
 | hands **fully apart** (arms open) | fully open (exploded) |
-| **left or right hand raised above your head, then moved sideways** | turns with the hand, like dragging on a touch screen: slow hand → slow turn, fast hand → fast turn, hand still → drone still |
+| **left or right hand raised above your head, then moved sideways** | the drone closes and turns with the hand, like dragging on a touch screen: slow hand → slow turn, fast hand → fast turn, hand still → drone still. The other hand is ignored while one is raised. |
 | nobody there for 3 s | back to the original position |
 
 Hand height doesn't matter: above or below the shoulders works the same. A new hand state must hold for a moment (0.2 s open / 0.15 s close), and gaps between "open" and "closed" change nothing, so fast or jerky movements don't make it flicker. It reacts both ways at any moment.
