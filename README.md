@@ -52,6 +52,7 @@ All in `config.js` → `interactive`:
 - **Thresholds:** `joinThreshold` / `apartThreshold` are the palm gaps (in shoulder widths) for closed and open. Between them, nothing changes.
 - **Hold times:** `openHoldMs` / `closeHoldMs` set how long a hand state must last before the drone follows. Higher values are calmer; lower values react faster.
 - **Touch-screen control:** the drone opens in step with the gap between the hands: `gapClosed` (closed, original position) to `gapOpen` (fully open), in shoulder widths. `dragGain` is the degrees of turn per shoulder width the raised hand moves. `followTime` sets how tightly the drone follows (smaller = faster). `aboveHeadMargin` sets how high the hand must be raised.
+- **Smoothness:** hand results drive the updates (about 20 per second on this PC, both detectors on the CPU so the graphics card stays free for the drone), and the drone glides between them. When moving hands blur and are lost for a moment, the opening follows the body model's wrists (`wristToHandA/B`).
 - **Online (Vercel):** camera recordings for diagnostics are only made on localhost, never on the hosted site.
 - **Other people in view:** a raised hand only counts if one of the visitor's own elbows is raised next to it (`raiseElbowDist`). Hands much smaller than the visitor's (people farther back) are ignored (`minHandSizeRatio`).
 - **Floating:** `bobAmplitude` / `bobPeriod` set the up/down movement. `rotationSpeed` makes it turn (0 = no turning).

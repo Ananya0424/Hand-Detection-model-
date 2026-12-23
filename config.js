@@ -4,7 +4,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 export default {
   // shown in the camera view (D). Change it with every update: open pages reload themselves to the new version
-  version: '2026-12-23 v4 (smooth + fast, turn closed)',
+  version: '2026-12-23 v5 (faster detection, no sticking)',
   autoUpdate: true,        // check for a new version every minute; reload when nobody is in front of the camera
   // 'interactive': hands control the drone live (see `interactive` below).
   // 'show': one gesture plays a timed show (see `timeline`).
@@ -56,7 +56,10 @@ export default {
     // Touch-screen style control (the drone follows the hands directly)
     gapClosed: 0.5,          // hand gap (shoulder widths) at or below which the drone is closed (original)
     gapOpen: 2.2,            // sideways gap at which it is fully open; in between it opens step by step
-    joinGap: 0.35,           // sideways gap at or below which the palms count as joined → original position
+    joinGap: 0.35,
+    wristGapVisibility: 0.6, // when moving hands blur, follow the body model's wrists (both at least this visible)
+    wristGapMaxBelow: 1.6,   // ... only with both wrists at chest level or higher (shoulder widths below the shoulders)
+    wristToHandA: 1.65, wristToHandB: -0.77,  // wrist gap → hand gap (fitted on real recordings)           // sideways gap at or below which the palms count as joined → original position
     dragGain: 220,           // degrees of turn per shoulder width the raised hand moves sideways
     followTime: 0.03,        // how closely the drone follows the hands (s); smaller = faster, more jitter
     dragSmoothingMs: 40,
@@ -134,9 +137,10 @@ export default {
     useWorker: true,         // run detection off the render thread (keeps 60fps)
     parallelWorkers: true,   // pose and hand models in separate workers, each at its own pace (faster)
     handMaxAgeMs: 160,       // combine a pose frame with hand results at most this old
-    handDelegate: 'GPU',     // hands on the graphics card: ~2× faster than CPU (falls back to CPU if unavailable)
+    handDelegate: 'CPU',     // measured in the running app: CPU is fastest, the graphics card stays free for the drone
     handMaxFps: 30,          // hand model rate (pose is the main signal; hands refine it)
-    delegate: 'GPU',         // 'GPU' or 'CPU'
+    delegate: 'CPU',         // body model: 'CPU' (fastest here, see handDelegate) or 'GPU'
+    poseMaxAgeMs: 400,       // hand results use the latest body result at most this old
     poseModel: 'models/pose_landmarker_lite.task', // or models/pose_landmarker_full.task (more accurate, slower)
     handModel: 'models/hand_landmarker.task',
     wasmPath: 'vendor/mediapipe/wasm',

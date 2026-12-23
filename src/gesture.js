@@ -302,11 +302,21 @@ export class GestureInput extends EventTarget {
       this.lastHands = { hands: m.hands, ts: m.timestamp };
       this.handMs += ((m.handMs ?? 0) - this.handMs) * 0.2;
     }
+    if (hasPose) this.lastPose = { poses: m.poses, w: m.w, h: m.h, ts: m.timestamp, ms: m.poseMs ?? m.ms };
+    const V = this.cfg.vision;
+    if (hasHand && !hasPose) {
+      // hands drive the updates (they move fast); the body comes from the latest body result
+      const lp = this.lastPose;
+      if (lp && m.timestamp - lp.ts <= (V.poseMaxAgeMs ?? 400)) this.onResult({ poses: lp.poses, hands: m.hands, w: m.w, h: m.h, timestamp: m.timestamp, ms: m.handMs ?? m.ms });
+      return;
+    }
     if (!hasPose) return;
     let hands = m.hands;
     if (!hasHand) {
       const lh = this.lastHands;
-      hands = lh && Math.abs(m.timestamp - lh.ts) <= this.cfg.vision.handMaxAgeMs ? lh.hands : [];
+      // hand results are flowing: they already trigger the updates
+      if (lh && m.timestamp - lh.ts <= (V.handMaxAgeMs ?? 160)) return;
+      hands = [];
     }
     this.onResult({ ...m, hands, ms: m.poseMs ?? m.ms });
   }
@@ -429,8 +439,12 @@ export class GestureInput extends EventTarget {
       elbowL: P(p, L_ELBOW), elbowR: P(p, R_ELBOW), shL: P(p, L_SHOULDER), shR: P(p, R_SHOULDER),
       lw, rw, posePalmL, posePalmR,
     }));
+    // body-model wrists: they keep following the arms when moving hands blur and the hand
+    // detector loses them. Sideways gap in shoulder widths, only with both arms up at chest level.
+    const wv = I.wristGapVisibility ?? 0.6, wristLow = shoulderY + (I.wristGapMaxBelow ?? 1.6) * sw;
+    const wristGapX = lw.v >= wv && rw.v >= wv && lw.y < wristLow && rw.y < wristLow ? Math.abs(lw.x - rw.x) / sw : null;
     return {
-      hl, hr, dnI, gapX, iSrc, crossR, crossL, midX, dirL, single, raise, raisePt,
+      hl, hr, dnI, gapX, wristGapX, iSrc, crossR, crossL, midX, dirL, single, raise, raisePt,
       relHigh: Math.min(hl.rel, hr.rel), relLow: Math.max(hl.rel, hr.rel),
       found: true, people: poses.length, idx: best.idx, sw, swNorm: sw / w,
       dn: d == null ? null : d / sw, source, handsMatched: matched.length,
@@ -605,9 +619,20 @@ export class GestureInput extends EventTarget {
     if (m.iSrc === 'one-blob' && raw === 'closed') { s.blobRun = (s.blobRun || 0) + 1; if (s.blobRun >= (I.blobFrames ?? 2)) s.gap = 0; }
     else {
       s.blobRun = 0;
-      if (m.gapX != null) { s.gapXSeen = now; s.gx = s.gx == null ? m.gapX : s.gx + (m.gapX - s.gx) * k; s.gap = s.gx; }
+      // estimate of the hand gap from the wrists (fitted on real recordings: hand ≈ 1.65·wrist − 0.77)
+      const est = m.wristGapX == null ? null : (I.wristToHandA ?? 1.65) * m.wristGapX + (I.wristToHandB ?? -0.77);
+      if (m.gapX != null) {
+        s.gapXSeen = now; s.gx = s.gx == null ? m.gapX : s.gx + (m.gapX - s.gx) * k; s.gap = s.gx;
+        // remember how far the estimate is off for this person, so switching sources doesn't jump
+        if (est != null) s.wristOff = s.wristOff == null ? m.gapX - est : s.wristOff + (m.gapX - est - s.wristOff) * 0.2;
+      } else if (est != null && m.iSrc !== 'raised' && m.iSrc !== 'one-blob') {
+        // hands lost for a moment (blur while moving): follow the wrists
+        const g2 = Math.max(0, est + (s.wristOff ?? 0));
+        s.gapXSeen = now; s.gx = s.gx == null ? g2 : s.gx + (g2 - s.gx) * k; s.gap = s.gx; s.gapFromWrists = true;
+      }
     }
-    if (m.gapX == null) s.gx = null;
+    if (m.gapX != null) s.gapFromWrists = false;
+    if (m.gapX == null && (m.wristGapX == null || m.iSrc === 'raised')) s.gx = null;
     if (now - (s.gapXSeen ?? -1e9) > (I.gapHoldMs ?? 1500) && s.gap !== 0) s.gap = null;
     s.raising = !!m.raise || !!s.turnDir;                 // one hand up: turning mode
     // drag: while one hand is held up, how far it moved sideways since the last frame
