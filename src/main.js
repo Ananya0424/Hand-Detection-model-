@@ -644,6 +644,7 @@ function updateInteractive(dt) {
     if (!S.presentNow) ia.openTarget = 0;                           // nobody there → back to original
     else if (S.raising) ia.openTarget = 0;                         // turning with one raised hand: drone closed
     else if (S.gap != null) ia.openTarget = THREE.MathUtils.clamp((S.gap - IA.gapClosed) / (IA.gapOpen - IA.gapClosed), 0, 1);
+    else ia.openTarget = 0;   // no hands and no wrists for a moment (palms joined out of sight, or hands down) → original
   }
   updateOpen(dt);
 }
