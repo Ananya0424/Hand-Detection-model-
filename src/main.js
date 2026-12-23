@@ -537,6 +537,40 @@ function findExplodeSegments() {
   const after = explodeSamples.find((b, i) => b.t > clipR && Math.abs(m[i] - m0) < 0.003 * m0);
   clipA = IA.reassembleEnd ?? (after ? after.t : explodeDuration);
   console.info(`[interactive] exploded_view: explode 0→${clipE.toFixed(2)}s, reassemble ${clipR.toFixed(2)}→${clipA.toFixed(2)}s`);
+  buildOpenCurve();
+}
+
+// The animation in the model keeps the parts still for its first third, then moves them fast.
+// Measure how far the parts have travelled at each moment of 0→clipE, and invert it, so that
+// "10% open" = parts 10% of the way out: the drone starts opening as soon as the hands do.
+let openCurve = null;
+function buildOpenCurve() {
+  const clip = gltfData.animations.find((c) => c === explodeAction.getClip());
+  const tracks = clip.tracks.filter((t) => t.name.endsWith('.position'));
+  if (!tracks.length || !clipE) return;
+  const N = 200, start = tracks.map((t) => Array.from(t.createInterpolant().evaluate(0)));
+  const interps = tracks.map((t) => t.createInterpolant());
+  const moved = [];
+  for (let i = 0; i <= N; i++) {
+    const tt = clipE * i / N;
+    let d = 0;
+    interps.forEach((ip, k) => { const v = ip.evaluate(tt), p0 = start[k]; d += Math.hypot(v[0] - p0[0], v[1] - p0[1], v[2] - p0[2]); });
+    moved.push(Math.max(d, moved.length ? moved[moved.length - 1] : 0));   // never goes backwards
+  }
+  const full = moved[N];
+  if (!(full > 0)) return;
+  openCurve = { moved: moved.map((d) => d / full), N };
+}
+// open fraction (0..1, how far the parts should be out) → time in the animation
+function openToClipTime(f) {
+  if (!openCurve) return f * clipE;
+  const { moved, N } = openCurve;
+  if (f <= 0) return 0;
+  if (f >= 1) return clipE;
+  let i = 1; while (i < N && moved[i] < f) i++;
+  const a = moved[i - 1], b = moved[i], u = b > a ? (f - a) / (b - a) : 0;
+  // below the first movement there is only stillness: jump straight to where motion starts
+  return clipE * (i - 1 + u) / N;
 }
 
 function iaSet(state) { ia.state = state; ia.t = 0; ia.from.copy(pivot.position); updateIAHint(); }
@@ -631,7 +665,7 @@ function updateOpen(dt) {
     hoverAction.crossFadeTo(explodeAction, IA.blend, false);
   }
   if (!ia.active) return;
-  explodeAction.time = ia.open * clipE;
+  explodeAction.time = openToClipTime(ia.open);
   ia.target = ia.openTarget > 0.5 || ia.open > 0.5 ? 'exploded' : 'assembled';
   if (ia.openTarget === 0 && ia.open < 0.002) {
     ia.open = 0; ia.active = false; ia.target = 'assembled';
@@ -794,7 +828,7 @@ async function boot() {
     setHint(true);
   }
   // expose for console tinkering / automated checks
-  window.app = { THREE, scene, camera, renderer, gesture, config, startShow, get phase() { return showPhase; }, pivot, mixer, cam, animations: gltfData.animations, get ia() { return ia; }, get yaw() { return yaw; } };
+  window.app = { THREE, scene, camera, renderer, gesture, config, startShow, get phase() { return showPhase; }, pivot, mixer, cam, animations: gltfData.animations, get ia() { return ia; }, get yaw() { return yaw; }, openToClipTime, get clipE() { return clipE; } };
   // recordings are only kept on the local kiosk PC, never on a hosted site (privacy)
   const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (config.diagnostics?.record && isLocal) import('./recorder.js').then((mod) => mod.startRecorder(window.app, config.diagnostics));
