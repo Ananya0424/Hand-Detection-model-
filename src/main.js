@@ -829,6 +829,16 @@ async function boot() {
   }
   // expose for console tinkering / automated checks
   window.app = { THREE, scene, camera, renderer, gesture, config, startShow, get phase() { return showPhase; }, pivot, mixer, cam, animations: gltfData.animations, get ia() { return ia; }, get yaw() { return yaw; }, openToClipTime, get clipE() { return clipE; } };
+  // new version published? reload by itself (only while nobody is in front of the camera)
+  if (config.autoUpdate !== false && config.version) {
+    setInterval(async () => {
+      try {
+        const txt = await (await fetch('config.js', { cache: 'no-store' })).text();
+        const v = (txt.match(/version:\s*'([^']*)'/) || [])[1];
+        if (v && v !== config.version && !gesture.sig.presentNow) location.reload();
+      } catch { /* offline: keep running */ }
+    }, 60000);
+  }
   // recordings are only kept on the local kiosk PC, never on a hosted site (privacy)
   const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (config.diagnostics?.record && isLocal) import('./recorder.js').then((mod) => mod.startRecorder(window.app, config.diagnostics));

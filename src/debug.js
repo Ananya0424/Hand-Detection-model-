@@ -136,6 +136,7 @@ export class DebugView {
       ['HANDS', `${nHands} seen · ${srcText}`, nHands ? '#7fff9f' : '#ff7070'],
       ['STATE', `hand gap ${S.gap == null ? '—' : f(S.gap)}   (closed ≤ ${I.gapClosed}, fully open ≥ ${I.gapOpen})${S.gap === 0 ? '  · palms joined' : ''}`, '#ffffff'],
       ['TURN', S.dragging ? 'hand raised: move it left / right and the drone turns with it' : p?.raise ? 'hand above head… (hold it)' : 'raise ONE hand above your head, then move it sideways to turn', '#ffb347'],
+      ['VERSION', `${this.cfg.version || '?'}`, '#7fdcff'],
       ['CAMERA', `${p?.found ? `you fill ${f(p.swNorm * 100, 0)}% of the width${p.handsOnly ? ' (body lost, hands only)' : ''}` : 'no person'} · hands ${f(g.handMs, 0)} ms · ${f(g.detFps, 0)} fps`, '#aaaaaa'],
     ];
     let y = y0 + vh + 44 * u;

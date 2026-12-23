@@ -3,6 +3,9 @@
 //  Edit and reload the page (F5). No build step.
 // ─────────────────────────────────────────────────────────────────────────────
 export default {
+  // shown in the camera view (D). Change it with every update: open pages reload themselves to the new version
+  version: '2026-12-23 v3 (smooth opening)',
+  autoUpdate: true,        // check for a new version every minute; reload when nobody is in front of the camera
   // 'interactive': hands control the drone live (see `interactive` below).
   // 'show': one gesture plays a timed show (see `timeline`).
   mode: 'interactive',
