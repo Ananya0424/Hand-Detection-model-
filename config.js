@@ -4,7 +4,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 export default {
   // shown in the camera view (D). Change it with every update: open pages reload themselves to the new version
-  version: '2026-12-23 v8 (still hand = still drone)',
+  version: '2026-12-23 v9 (smooth filter)',
   autoUpdate: true,        // check for a new version every minute; reload when nobody is in front of the camera
   // 'interactive': hands control the drone live (see `interactive` below).
   // 'show': one gesture plays a timed show (see `timeline`).
@@ -64,6 +64,10 @@ export default {
     followTime: 0.03,        // how closely the drone follows the hands (s); smaller = faster, more jitter
     dragDeadband: 0.06,      // raised-hand wobble below this (shoulder widths) is ignored: a still hand keeps the drone still
     gapDeadband: 0.08,       // the same for the gap between the hands (opening)
+    filterMinCutoff: 1.0,    // smoothing of slow hand movement (Hz, lower = smoother but later)
+    filterBeta: 3.0,         // how quickly smoothing drops away as the hand speeds up (fast hand = no lag)
+    restMs: 300,             // a hand with no net movement for this long is resting: the drone locks still
+    outBacklash: 0.015,      // tiny backward twitches during a slow move are swallowed (≈3° of turn)
     keepOpenGap: 1.5,        // hands that vanish at least this far apart left the picture wide open → the drone stays open
     gapHoldMs: 1000,         // no hands and no wrists this long → the drone closes to its original form (blur during fast moves lasts < 0.5 s)
     spinDuration: 1.4,       // seconds for one full turn

@@ -12,6 +12,45 @@ const L_ELBOW = 13, R_ELBOW = 14;
 // Hand landmark indices used for the palm centre
 const PALM = [0, 5, 9, 13, 17];
 
+// One-Euro filter (smooth when slow, no lag when fast) + rest lock: a resting hand gives exactly
+// the same value every frame until it really moves; leaving rest blends in without a jump.
+function steadyRaw(st, x, now, db, I) {
+  const minCut = I.filterMinCutoff ?? 1.0, beta = I.filterBeta ?? 3.0, win = I.restMs ?? 300;
+  const a = (cut, dt) => 1 / (1 + 1 / (2 * Math.PI * cut * dt));
+  const mean = (q) => q.reduce((p, h) => p + h[1], 0) / q.length;
+  if (st.f == null) { st.f = x; st.dx = 0; st.t = now; st.raw = [[now, x]]; st.off = 0; st.rest = null; return x; }
+  const dt = Math.max(0.005, Math.min(0.25, (now - st.t) / 1000)); st.t = now;
+  st.dx += a(I.filterDCutoff ?? 1.0, dt) * ((x - st.f) / dt - st.dx);
+  st.f += a(minCut + beta * Math.abs(st.dx), dt) * (x - st.f);
+  st.off *= Math.exp(-dt / 0.15);                          // left rest: fade the small offset away (no jump)
+  st.raw.push([now, x]); while (st.raw.length > 2 && now - st.raw[0][0] > win) st.raw.shift();
+  const jump = db * (I.restJump ?? 1.8);
+  if (st.rest != null) {
+    const recent = mean(st.raw.slice(-(I.restLeaveFrames ?? 3)));
+    if (Math.abs(recent - st.rest) <= db && Math.abs(x - st.rest) <= jump) return st.rest;
+    // really moving again: a fast hand moves the drone at once, a slow start blends in without a jump
+    st.off = Math.abs(x - st.rest) > jump ? 0 : st.rest - st.f; st.rest = null; st.raw = st.raw.slice(-2);
+    return st.f + st.off;
+  }
+  // resting = no net movement over the window (the detector's noise averages out): lock at the
+  // hand's average position, so the drone stops exactly where the hand stopped
+  const n = st.raw.length;
+  if (n >= 4 && now - st.raw[0][0] >= win * 0.8) {
+    const h = n >> 1, trend = Math.abs(mean(st.raw.slice(h)) - mean(st.raw.slice(0, h)));
+    if (trend < db * (I.restTrend ?? 0.5)) { st.rest = mean(st.raw); st.f = st.rest; st.off = 0; return st.rest; }
+  }
+  return st.f + st.off;
+}
+// final touch: tiny reversals (detector noise during a slow move) are swallowed, so the drone never
+// twitches backwards; a real change of direction passes after outBacklash (≈3° of turn)
+function steady(st, x, now, db, I) {
+  const v = steadyRaw(st, x, now, db, I), bw = I.outBacklash ?? 0.015;
+  if (st.y == null || st.rest == null && Math.abs(v - st.y) > 1) st.y = v;
+  else if (v > st.y + bw) st.y = v - bw;
+  else if (v < st.y - bw) st.y = v + bw;
+  return st.y;
+}
+
 export class GestureInput extends EventTarget {
   constructor(config) {
     super();
@@ -643,26 +682,10 @@ export class GestureInput extends EventTarget {
     else if (!rz && now - s.raiseSince >= I.lowerHoldMs) s.turnDir = null;
     s.joinedNow = heldRaw && s.cand === 'closed';           // palms together right now → face the front
     // ── touch-screen style signals ──
-    // dead zone for the gap: hands held still → the opening stays exactly where it is
-    // the dead zone removes the wobble, so the gap needs (almost) no extra smoothing = no extra delay
-    const kg = (I.gapSmoothingMs ?? 0) > 0 ? 1 - Math.exp(-(dt * 1000) / I.gapSmoothingMs) : 1;
+    // gap between the hands, steadied: smooth when slow, instant when fast, frozen when the hands rest
     const deadZone = (v) => {
-      const db = I.gapDeadband ?? 0.08, restMs = I.restMs ?? 100;
-      if (s.gap === 0) { s.gapRestVal = null; s.gapHist = []; }
-      // resting hands: the opening is frozen until they really move (wobble ignored)
-      if (s.gapRestVal != null) {
-        if (Math.abs(v - s.gapRestVal) <= db) return s.gapRestVal;
-        s.gapRestVal = null; s.gapMovedAt = now; s.gapHist = [];
-      }
-      // moving hands: follow them exactly
-      const prev = s.gapHist?.length ? s.gapHist[s.gapHist.length - 1] : null;
-      s.gapHist = (s.gapHist || []).concat(v).slice(-4);
-      if (prev == null || Math.abs(v - prev) > db * 0.5) s.gapMovedAt = now;
-      if (now - (s.gapMovedAt ?? now) > restMs && s.gapHist.length >= 3) {
-        s.gapRestVal = s.gapHist.reduce((a, b) => a + b, 0) / s.gapHist.length;   // came to rest: freeze at the average
-        return s.gapRestVal;
-      }
-      return v;
+      if (s.gap === 0 || !s.gapF) s.gapF = {};
+      return steady(s.gapF, v, now, I.gapDeadband ?? 0.08, I);
     };
     // gap: how far apart the hands are (shoulder widths); joined palms seen as one hand = 0
     if (m.iSrc === 'one-blob' && raw === 'closed') { s.blobRun = (s.blobRun || 0) + 1; if (s.blobRun >= (I.blobFrames ?? 2)) s.gap = 0; }
@@ -671,13 +694,13 @@ export class GestureInput extends EventTarget {
       // estimate of the hand gap from the wrists (fitted on real recordings: hand ≈ 1.65·wrist − 0.77)
       const est = m.wristGapX == null ? null : (I.wristToHandA ?? 1.65) * m.wristGapX + (I.wristToHandB ?? -0.77);
       if (m.gapX != null) {
-        s.gapXSeen = now; s.gx = s.gx == null ? m.gapX : s.gx + (m.gapX - s.gx) * kg; s.gap = deadZone(s.gx);
+        s.gapXSeen = now; s.gx = m.gapX; s.gap = deadZone(s.gx);
         // remember how far the estimate is off for this person, so switching sources doesn't jump
         if (est != null) s.wristOff = s.wristOff == null ? m.gapX - est : s.wristOff + (m.gapX - est - s.wristOff) * 0.2;
       } else if (est != null && m.iSrc !== 'raised' && m.iSrc !== 'one-blob') {
         // hands lost for a moment (blur while moving): follow the wrists
         const g2 = Math.max(0, est + (s.wristOff ?? 0));
-        s.gapXSeen = now; s.gx = s.gx == null ? g2 : s.gx + (g2 - s.gx) * kg; s.gap = deadZone(s.gx); s.gapFromWrists = true;
+        s.gapXSeen = now; s.gx = g2; s.gap = deadZone(s.gx); s.gapFromWrists = true;
       }
     }
     if (m.gapX != null) s.gapFromWrists = false;
@@ -691,24 +714,14 @@ export class GestureInput extends EventTarget {
     s.dragging = !!s.turnDir;
     if (s.dragging && m.raisePt) {
       const x = m.raisePt.x / m.raisePt.sw;
-      // dead zone: the detector's wobble on a still hand (≈0.03 shoulder widths a frame) is ignored;
-      // real movement beyond it is followed 1:1 — hand stops → drone stops, hand fast → drone fast
-      const db = I.dragDeadband ?? 0.07;
-      if (s.dragX == null || Math.abs(x - s.dragX) > (I.dragJump ?? 1.5)) { s.dragX = x; s.dragHist = [x]; }   // start, or the detector swapped hands
+      // steadied hand position: smooth when slow, instant when fast, exactly still when the hand rests
+      if (s.dragX == null || Math.abs(x - s.dragX) > (I.dragJump ?? 1.5)) { s.dragF = {}; s.dragOut = steady(s.dragF, x, now, I.dragDeadband ?? 0.06, I); }
       else {
-        let moved = 0;
-        if (x > s.dragX + db) { moved = x - (s.dragX + db); s.dragX = x - db; }
-        else if (x < s.dragX - db) { moved = x - (s.dragX - db); s.dragX = x + db; }
-        s.dragHist = (s.dragHist || []).concat(x).slice(-4);
-        if (moved) { s.dragMovedAt = now; s.dragRest = false; }
-        else if (now - (s.dragMovedAt ?? 0) > (I.restMs ?? 100)) {
-          // the hand came to rest: centre the dead zone on where it is (average of the last frames),
-          // so its wobble either way is absorbed and the drone stays exactly still
-          if (!s.dragRest) { s.dragRest = true; s.dragX = s.dragHist.reduce((a, b) => a + b, 0) / s.dragHist.length; }
-          else s.dragX += (x - s.dragX) * (I.restCentring ?? 0.05);
-        }
-        s.dragAccum = (s.dragAccum || 0) - moved;           // image +x·dirL = person's left, so left→right is negative
+        const out = steady(s.dragF, x, now, I.dragDeadband ?? 0.06, I);
+        s.dragAccum = (s.dragAccum || 0) - (out - s.dragOut);   // image +x·dirL = person's left, so left→right is negative
+        s.dragOut = out;
       }
+      s.dragX = x;
     } else if (!s.dragging) s.dragX = null;           // hand lost for a moment: keep the reference
   }
 

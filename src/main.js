@@ -666,7 +666,10 @@ function glide(g, target, dt) {
     g.target = target; g.changedAt = now; g.from = g.value; g.t = 0;
   }
   g.t += dt;
-  const u = Math.min(1, g.t / (g.interval / 1000));
+  // glide over the real time between camera results (measured from the results themselves, so a resting
+  // hand, whose value doesn't change, can't make it think the camera is slow)
+  const iv = gesture && gesture.detFps > 2 ? Math.min(160, Math.max(25, 1000 / gesture.detFps)) : g.interval;
+  const u = Math.min(1, g.t / (iv / 1000));
   const lin = g.from + (target - g.from) * u;
   g.value += (lin - g.value) * (1 - Math.exp(-dt / IA.followTime));   // tiny rounding of the corners
   return g.value;
