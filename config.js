@@ -4,7 +4,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 export default {
   // shown in the camera view (D). Change it with every update: open pages reload themselves to the new version
-  version: '2026-12-24 v10.2 (steady rotation)',
+  version: '2026-12-24 v10.3 (calm rotation)',
   autoUpdate: true,        // check for a new version every minute; reload when nobody is in front of the camera
   // 'interactive': hands control the drone live (see `interactive` below).
   // 'show': one gesture plays a timed show (see `timeline`).
@@ -61,7 +61,9 @@ export default {
     wristGapVisibility: 0.6, // when moving hands blur, follow the body model's wrists (both at least this visible)
     wristGapMaxBelow: 1.6,   // ... only with both wrists at chest level or higher (shoulder widths below the shoulders)
     wristToHandA: 1.65, wristToHandB: -0.77,  // wrist gap → hand gap (fitted on real recordings)           // sideways gap at or below which the palms count as joined → original position
-    dragGain: 220,           // degrees of turn per shoulder width the raised hand moves sideways
+    dragGain: 120,           // degrees of turn per shoulder width the raised hand moves sideways (lower = calmer)
+    maxYawSpeed: 300,        // the drone never turns faster than this (degrees / s): no sudden jumps
+    yawFollowTime: 0.1,      // softness of the turn (s): rounds off jerks in the hand detection
     followTime: 0.03,        // how closely the drone follows the hands (s); smaller = faster, more jitter
     dragDeadband: 0.06,      // raised-hand wobble below this (shoulder widths) is ignored: a still hand keeps the drone still
     gapDeadband: 0.08,       // the same for the gap between the hands (opening)
@@ -74,8 +76,9 @@ export default {
     spinDuration: 1.4,       // seconds for one full turn
     spinCooldownMs: 100,     // pause between full turns
     reverseCooldownMs: 0,    // (not needed with position turning)
-    homeTime: 0.3,           // how quickly it turns back to the front when the hands join
-    bobAmplitude: 0.15,      // up/down movement (drone sizes)
+    homeTime: 0.5,           // how quickly it turns back to the front when the hands join
+    maxHomeSpeed: 240,       // how quickly it turns back to the front (degrees / s at most)
+    bobAmplitude: 0.05,      // up/down movement (drone sizes)
     bobPeriod: 2.8,          // seconds per up/down cycle
     rotationSpeed: 0,        // degrees/second (0 = no turning)
     explodeSpeed: 1.8,       // exploded_view playback speed (1 = original)

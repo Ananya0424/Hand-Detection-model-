@@ -660,7 +660,7 @@ function realDt(key) {
 // Camera results arrive in steps (10–30 per second). Instead of jumping to each new value and
 // waiting, glide toward it at a steady speed over one camera interval: smooth continuous motion
 // that is only one camera frame behind the hands.
-function glide(g, target, dt) {
+function glide(g, target, dt, follow) {
   const now = performance.now();
   if (g.target !== target) {
     if (g.target != null && g.changedAt) g.interval += (Math.min(160, Math.max(25, now - g.changedAt)) - g.interval) * 0.3;
@@ -672,7 +672,7 @@ function glide(g, target, dt) {
   const iv = gesture && gesture.detFps > 2 ? Math.min(160, Math.max(25, 1000 / gesture.detFps)) : g.interval;
   const u = Math.min(1, g.t / (iv / 1000));
   const lin = g.from + (target - g.from) * u;
-  g.value += (lin - g.value) * (1 - Math.exp(-dt / IA.followTime));   // tiny rounding of the corners
+  g.value += (lin - g.value) * (1 - Math.exp(-dt / (follow ?? IA.followTime)));   // rounding of the corners
   return g.value;
 }
 const openGlide = { value: 0, from: 0, target: 0, t: 0, interval: 60, changedAt: 0 };
@@ -772,10 +772,17 @@ function frame(time) {
     if (ia.homeReq || (!ia.manual && (joined || !S.presentNow))) {
       ia.yawTarget = Math.round(yaw / (Math.PI * 2)) * Math.PI * 2;   // nearest "facing front"
       // glide back, finishing the last degrees at a steady minimum speed (no slow creep at the end)
-      const diff = ia.yawTarget - yaw, step = Math.max(Math.abs(diff) * (1 - Math.exp(-rdt / IA.homeTime)), THREE.MathUtils.degToRad(60) * rdt);
+      const diff = ia.yawTarget - yaw, step = Math.min(Math.max(Math.abs(diff) * (1 - Math.exp(-rdt / IA.homeTime)), THREE.MathUtils.degToRad(60) * rdt), THREE.MathUtils.degToRad(IA.maxHomeSpeed ?? 240) * rdt);
       yaw += Math.sign(diff) * Math.min(Math.abs(diff), step);
       if (Math.abs(ia.yawTarget - yaw) < 1e-3) { yaw = ia.yawTarget; ia.homeReq = false; }
-    } else { yawGlide.value = yaw; yaw = glide(yawGlide, ia.yawTarget, rdt); }
+    } else {
+      yawGlide.value = yaw;
+      const prevYaw = yaw;
+      yaw = glide(yawGlide, ia.yawTarget, rdt, IA.yawFollowTime);
+      // speed limit: no sudden jumps however the hand detection behaves
+      const maxStep = THREE.MathUtils.degToRad(IA.maxYawSpeed ?? 360) * rdt;
+      yaw = prevYaw + THREE.MathUtils.clamp(yaw - prevYaw, -maxStep, maxStep);
+    }
     yawSpeed = 0;
   } else {
     const targetSpeed = THREE.MathUtils.degToRad(showPhase === 'idle' || showPhase === 'return' ? config.idle.rotationSpeed : TL.showRotationSpeed);
