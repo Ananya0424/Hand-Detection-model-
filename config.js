@@ -4,7 +4,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 export default {
   // shown in the camera view (D). Change it with every update: open pages reload themselves to the new version
-  version: '2026-12-24 v10.4 (lower-body hands ignored)',
+  version: '2026-12-24 v10.5 (sharp drone, soft background)',
   autoUpdate: true,        // check for a new version every minute; reload when nobody is in front of the camera
   // 'interactive': hands control the drone live (see `interactive` below).
   // 'show': one gesture plays a timed show (see `timeline`).
@@ -97,8 +97,10 @@ export default {
   // ── Display ───────────────────────────────────────────────────────────────
   display: {
     aspect: 9 / 16,          // portrait 1080x1920; letterboxed in black on other windows
-    pixelRatio: 'auto',      // 'auto' = devicePixelRatio (max 2), or a number like 1
-    background: 0xffffff,    // white (transparent-LCD Holobox). Use 0x000000 for a black hologram look
+    pixelRatio: 'auto',      // 'auto' = sharp: at least minRenderScale× the screen pixels, or a number like 1
+    minRenderScale: 2,       // render the drone at 2× and scale down (supersampling): sharp edges and details
+    maxRenderPixels: 9e6,    // ... but never more pixels than this (protects slower graphics cards)
+    background: 0xeeeeee,    // soft light grey (pure white 0xffffff was too harsh). Use 0x000000 for a black hologram look
     theme: 'auto',           // 'auto' picks light/dark from the background; or force 'light' / 'dark'
     contactShadow: false,    // soft shadow under the drone (light theme only)
     showHint: false,         // the hand icon + "Raise your hands…" text under the drone

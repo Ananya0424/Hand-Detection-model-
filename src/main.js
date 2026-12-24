@@ -64,7 +64,12 @@ function resize() {
   if (W / H > aspect) { viewH = H; viewW = Math.round(H * aspect); } else { viewW = W; viewH = Math.round(W / aspect); }
   stageEl.style.width = `${viewW}px`;
   stageEl.style.height = `${viewH}px`;
-  const pr = config.display.pixelRatio === 'auto' ? Math.min(2, window.devicePixelRatio || 1) : config.display.pixelRatio;
+  // 'auto': render at least at 2× (supersampling = sharp edges and details even on a 1× screen),
+  // but keep the drawing size within what the graphics card handles comfortably
+  const dpr = window.devicePixelRatio || 1;
+  let pr = config.display.pixelRatio === 'auto' ? Math.max(config.display.minRenderScale ?? 2, Math.min(3, dpr)) : config.display.pixelRatio;
+  const maxPx = config.display.maxRenderPixels ?? 9e6;
+  if (viewW * viewH * pr * pr > maxPx) pr = Math.max(1, Math.sqrt(maxPx / (viewW * viewH)));
   renderer.setPixelRatio(pr);
   renderer.setSize(viewW, viewH);
   if (!LIGHT) { composer.setPixelRatio(pr); composer.setSize(viewW, viewH); }
