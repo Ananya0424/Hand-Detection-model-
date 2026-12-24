@@ -644,6 +644,7 @@ function updateInteractive(dt) {
     if (!S.presentNow) ia.openTarget = 0;                           // nobody there → back to original
     else if (S.raising) ia.openTarget = 0;                         // turning with one raised hand: drone closed
     else if (S.afterRaise) ia.openTarget = 0;                      // hand lowered after turning: original position
+    else if (S.handsLow) ia.openTarget = 0;                        // hands down at the lower body: original position
     else if (S.gap != null) ia.openTarget = THREE.MathUtils.clamp((S.gap - IA.gapClosed) / (IA.gapOpen - IA.gapClosed), 0, 1);
     else ia.openTarget = 0;   // no hands and no wrists for a moment (palms joined out of sight, or hands down) → original
   }
@@ -768,7 +769,7 @@ function frame(time) {
     if (!ia.manual && S.dragAccum) {
       ia.yawTarget += THREE.MathUtils.degToRad(IA.dragGain) * S.dragAccum; S.dragAccum = 0; ia.homeReq = false;
     }
-    const joined = !S.raising && (S.afterRaise || S.gap != null && S.gap <= (IA.joinGap ?? 0.35));   // palms together, or hand lowered after turning → original position
+    const joined = !S.raising && (S.afterRaise || S.handsLow || S.gap != null && S.gap <= (IA.joinGap ?? 0.35));   // palms together, or hand lowered after turning → original position
     if (ia.homeReq || (!ia.manual && (joined || !S.presentNow))) {
       ia.yawTarget = Math.round(yaw / (Math.PI * 2)) * Math.PI * 2;   // nearest "facing front"
       // glide back, finishing the last degrees at a steady minimum speed (no slow creep at the end)

@@ -499,20 +499,24 @@ export class GestureInput extends EventTarget {
     const crossL = hl.src !== 'none' && (midX - hl.x) * dirL > cross;   // left hand on the right side
     // ── hand-detector-first reading (pose wrists are unreliable when the person is close) ──
     const nose = P(p, 0);
-    const body = { sw, midX, dirL, shoulderY, noseY: nose.y, noseV: nose.v, at: performance.now() };
+    // stomach line: hands below it (hanging at the lower body) are ignored
+    const hipL = P(p, 23), hipR = P(p, 24), hipY = (hipL.y + hipR.y) / 2;
+    const lowY = Math.min(hipL.v, hipR.v) >= 0.5 && hipY > shoulderY + 0.5 * sw
+      ? shoulderY + (I.stomachFrac ?? 0.7) * (hipY - shoulderY) : shoulderY + (I.stomachLine ?? 1.1) * sw;
+    const body = { sw, midX, dirL, shoulderY, lowY, noseY: nose.y, noseV: nose.v, at: performance.now() };
     this.lastBody = body;
     let single, raise, raisePt, gapX = null;
-    let anyUp = false, allDown = false;
-    ({ dnI, iSrc, single, raise, raisePt, anyUp = false, allDown = false, gapX = null } = this.readHands(hands, body, w, h, {
+    let anyUp = false, allDown = false, lowHands = false;
+    ({ dnI, iSrc, single, raise, raisePt, anyUp = false, allDown = false, lowHands = false, gapX = null } = this.readHands(hands, body, w, h, {
       elbowL: P(p, L_ELBOW), elbowR: P(p, R_ELBOW), shL: P(p, L_SHOULDER), shR: P(p, R_SHOULDER),
       lw, rw, posePalmL, posePalmR,
     }));
     // body-model wrists: they keep following the arms when moving hands blur and the hand
     // detector loses them. Sideways gap in shoulder widths, only with both arms up at chest level.
-    const wv = I.wristGapVisibility ?? 0.6, wristLow = shoulderY + (I.wristGapMaxBelow ?? 1.6) * sw;
+    const wv = I.wristGapVisibility ?? 0.6, wristLow = lowY;   // only with both wrists above the stomach
     const wristGapX = lw.v >= wv && rw.v >= wv && lw.y < wristLow && rw.y < wristLow ? Math.abs(lw.x - rw.x) / sw : null;
     return {
-      hl, hr, dnI, gapX, wristGapX, iSrc, crossR, crossL, midX, dirL, single, raise, raisePt, anyUp, allDown,
+      hl, hr, dnI, gapX, wristGapX, iSrc, crossR, crossL, midX, dirL, single, raise, raisePt, anyUp, allDown, lowHands,
       relHigh: Math.min(hl.rel, hr.rel), relLow: Math.max(hl.rel, hr.rel),
       found: true, people: poses.length, idx: best.idx, sw, swNorm: sw / w,
       dn: d == null ? null : d / sw, source, handsMatched: matched.length,
@@ -543,7 +547,11 @@ export class GestureInput extends EventTarget {
     // and (when the body model's size is usable) hands far too small for this person
     const maxLen = Math.max(0, ...palms.map((q) => q.len));
     const minLen = Math.max(maxLen * (I.minHandSizeRatio ?? 0.65), (body.sw || 0) * (I.palmToShoulder ?? 0.4) * (I.minHandVsBody ?? 0.4));
-    const det = palms.filter((pm) => pm.len >= minLen && Math.abs(pm.x - midX) < (I.reachX ?? 2.6) * sw && (body.noseV < 0.5 || pm.y > body.noseY - 3 * sw));
+    const near = palms.filter((pm) => pm.len >= minLen && Math.abs(pm.x - midX) < (I.reachX ?? 2.6) * sw && (body.noseV < 0.5 || pm.y > body.noseY - 3 * sw));
+    // hands below the stomach (hanging at the lower body) don't count at all
+    const det = body.lowY == null ? near : near.filter((pm) => pm.y < body.lowY);
+    const lowHands = body.lowY != null && det.length === 0 && (near.length > 0
+      || (!!pose && pose.lw.v >= 0.5 && pose.rw.v >= 0.5 && pose.lw.y > body.lowY && pose.rw.y > body.lowY));
     if (det.length) this.lastHandAt = performance.now();
     // ── one hand raised above the head → turn that way ──
     // head line: a little above the nose (or well above the shoulders if the face isn't seen)
@@ -595,7 +603,7 @@ export class GestureInput extends EventTarget {
     const detDown = det.filter((pm) => pm.y > below);
     const otherDown = detDown.length === 1 && poseDown.some((q) => Math.hypot(q.x - detDown[0].x, q.y - detDown[0].y) / sw > 0.6);
     const allDown = !anyUp && ((detDown.length >= 2) || poseDown.length === 2 || otherDown);
-    const R = (o) => ({ ...o, raise, raisePt, anyUp, allDown });
+    const R = (o) => ({ ...o, raise, raisePt, anyUp, allDown, lowHands });
     if (raise) return R({ dnI: null, gapX: null, iSrc: 'raised', single: null });  // turning: ignore the other hand
     const U = (pp) => ((pp.x - midX) * dirL) / sw;                    // + = toward the person's left
     if (det.length >= 2) {
@@ -738,6 +746,9 @@ export class GestureInput extends EventTarget {
     // nothing seen for a while: hands that vanished WIDE apart went out of the picture (keep it open);
     // hands that vanished near the body were joined out of sight or dropped (→ original)
     if (now - (s.gapXSeen ?? -1e9) > (I.gapHoldMs ?? 1500) && s.gap !== 0 && !(s.gap != null && s.gap >= (I.keepOpenGap ?? 1.5))) s.gap = null;
+    // hands hanging below the stomach: not detected → original position at once (no "keep open")
+    s.handsLow = !!m.lowHands;
+    if (s.handsLow) { s.gap = null; s.gx = null; s.gapF = null; }
     s.raising = !!m.raise || !!s.turnDir || !!s.raiseMode; // a hand up: turning mode (drone closed, other hand ignored)
     if (s.raising) s.afterRaise = false;
     // after turning: stay in the original position until the hands come together; spreading them then opens it
