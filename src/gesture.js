@@ -570,12 +570,18 @@ export class GestureInput extends EventTarget {
     if (up.length === 1 && det.length <= 2 && !joinedOverhead) {
       // which hand: it is on the person's own side of the body when raised overhead
       raise = ((up[0].x - midX) * dirL > 0) ? 'left' : 'right';
-      raisePt = { x: up[0].x * dirL, sw };
+      // follow ONE point: the body model's wrist of that arm when it is seen (steady), else the hand.
+      // Switching between hand and wrist would look like a jump of the hand.
+      // the wrist nearest to the hand (the hand may have crossed the middle of the body)
+      const dist = (q) => Math.hypot(q.x - up[0].x, q.y - up[0].y) / sw;
+      const pw = pose ? [pose.lw, pose.rw].filter((q) => q.v >= (I.dragWristVisibility ?? 0.5)).sort((p1, p2) => dist(p1) - dist(p2))[0] : null;
+      raisePt = pw && dist(pw) < 1.2
+        ? { x: pw.x * dirL, sw, src: 'wrist' } : { x: up[0].x * dirL, sw, src: 'hand' };
     } else if (!up.length && pose) {
       // hand detector missed it: the body model's wrists are reliable for an arm straight up
       const vis = I.raiseWristVisibility ?? 0.5;
       const lUp = pose.lw.v >= vis && pose.lw.y < headY, rUp = pose.rw.v >= vis && pose.rw.y < headY;
-      if (lUp !== rUp) { raise = lUp ? 'left' : 'right'; raisePt = { x: (lUp ? pose.lw.x : pose.rw.x) * dirL, sw }; }
+      if (lUp !== rUp) { raise = lUp ? 'left' : 'right'; raisePt = { x: (lUp ? pose.lw.x : pose.rw.x) * dirL, sw, src: 'wrist' }; }
     }
     this.headY = headY;
     // evidence for the sticky turning mode: is any of this person's hands/wrists above the head,
@@ -740,10 +746,14 @@ export class GestureInput extends EventTarget {
     // (+ = toward the person's right, in shoulder widths)
     s.dragging = !!s.turnDir;
     if (s.dragging && m.raisePt) {
-      const x = m.raisePt.x / m.raisePt.sw;
-      // steadied hand position: smooth when slow, instant when fast, exactly still when the hand rests
-      if (s.dragX == null || Math.abs(x - s.dragX) > (I.dragJump ?? 1.5)) { s.dragF = {}; s.dragOut = steady(s.dragF, x, now, I.dragDeadband ?? 0.06, I); }
-      else {
+      // one fixed scale for the whole turn (the measured size changes when the detector switches)
+      if (s.dragX == null) s.dragSw = m.raisePt.sw;
+      const x = m.raisePt.x / s.dragSw, src = m.raisePt.src || 'hand';
+      // start, a different tracking point (hand ↔ wrist) or a detector swap: re-anchor, the drone doesn't move
+      if (s.dragX == null || src !== s.dragSrc || Math.abs(x - s.dragX) > (I.dragJump ?? 1.5)) {
+        s.dragSrc = src; s.dragF = {}; s.dragOut = steady(s.dragF, x, now, I.dragDeadband ?? 0.06, I);
+      } else {
+        // steadied hand position: smooth when slow, instant when fast, exactly still when the hand rests
         const out = steady(s.dragF, x, now, I.dragDeadband ?? 0.06, I);
         s.dragAccum = (s.dragAccum || 0) - (out - s.dragOut);   // image +x·dirL = person's left, so left→right is negative
         s.dragOut = out;
