@@ -502,7 +502,8 @@ export class GestureInput extends EventTarget {
     const body = { sw, midX, dirL, shoulderY, noseY: nose.y, noseV: nose.v, at: performance.now() };
     this.lastBody = body;
     let single, raise, raisePt, gapX = null;
-    ({ dnI, iSrc, single, raise, raisePt, gapX = null } = this.readHands(hands, body, w, h, {
+    let anyUp = false, allDown = false;
+    ({ dnI, iSrc, single, raise, raisePt, anyUp = false, allDown = false, gapX = null } = this.readHands(hands, body, w, h, {
       elbowL: P(p, L_ELBOW), elbowR: P(p, R_ELBOW), shL: P(p, L_SHOULDER), shR: P(p, R_SHOULDER),
       lw, rw, posePalmL, posePalmR,
     }));
@@ -511,7 +512,7 @@ export class GestureInput extends EventTarget {
     const wv = I.wristGapVisibility ?? 0.6, wristLow = shoulderY + (I.wristGapMaxBelow ?? 1.6) * sw;
     const wristGapX = lw.v >= wv && rw.v >= wv && lw.y < wristLow && rw.y < wristLow ? Math.abs(lw.x - rw.x) / sw : null;
     return {
-      hl, hr, dnI, gapX, wristGapX, iSrc, crossR, crossL, midX, dirL, single, raise, raisePt,
+      hl, hr, dnI, gapX, wristGapX, iSrc, crossR, crossL, midX, dirL, single, raise, raisePt, anyUp, allDown,
       relHigh: Math.min(hl.rel, hr.rel), relLow: Math.max(hl.rel, hr.rel),
       found: true, people: poses.length, idx: best.idx, sw, swNorm: sw / w,
       dn: d == null ? null : d / sw, source, handsMatched: matched.length,
@@ -577,7 +578,18 @@ export class GestureInput extends EventTarget {
       if (lUp !== rUp) { raise = lUp ? 'left' : 'right'; raisePt = { x: (lUp ? pose.lw.x : pose.rw.x) * dirL, sw }; }
     }
     this.headY = headY;
-    const R = (o) => ({ ...o, raise, raisePt });
+    // evidence for the sticky turning mode: is any of this person's hands/wrists above the head,
+    // or are they clearly down? (blurred / unseen frames are neither, and keep the mode as it is)
+    const wv = I.raiseWristMinVisibility ?? 0.3, below = headY + (I.downMargin ?? 0.3) * sw;
+    const poseUp = pose ? [pose.lw, pose.rw].filter((q) => q.v >= wv && q.y < headY).length : 0;
+    const anyUp = !!raise || up.length > 0 || poseUp > 0;
+    // "down" needs BOTH hands seen below the head (one hand at the chest while the raised one is
+    // just not detected is not down)
+    const poseDown = pose ? [pose.lw, pose.rw].filter((q) => q.v >= 0.5 && q.y > below) : [];
+    const detDown = det.filter((pm) => pm.y > below);
+    const otherDown = detDown.length === 1 && poseDown.some((q) => Math.hypot(q.x - detDown[0].x, q.y - detDown[0].y) / sw > 0.6);
+    const allDown = !anyUp && ((detDown.length >= 2) || poseDown.length === 2 || otherDown);
+    const R = (o) => ({ ...o, raise, raisePt, anyUp, allDown });
     if (raise) return R({ dnI: null, gapX: null, iSrc: 'raised', single: null });  // turning: ignore the other hand
     const U = (pp) => ((pp.x - midX) * dirL) / sw;                    // + = toward the person's left
     if (det.length >= 2) {
@@ -624,7 +636,8 @@ export class GestureInput extends EventTarget {
     const since = (flag, key) => { if (flag) s[key] ??= now; else s[key] = null; };
     if (!m.found && now - (s.lastSeen ?? -1e9) < I.dropoutMs) return; // brief detection dropout: keep the last signals
     if (!m.found) {
-      s.together = s.apart = s.raised = s.aboveChest = false; s.dn = null; s.cand = null; s.turn = null; s.oneHand = null; s.track = []; s.joinedNow = false; s.turnDir = null; s.raiseCand = null; s.dragX = null; s.dragging = false; if (!s.present) s.hand = null;
+      s.together = s.apart = s.raised = s.aboveChest = false; s.dn = null; s.cand = null; s.turn = null; s.oneHand = null; s.track = []; s.joinedNow = false; s.raiseCand = null; s.dragX = null;
+      if (now - (s.upLast ?? -1e9) > (I.raiseKeepMs ?? 1500)) { s.turnDir = null; s.raiseMode = false; s.dragging = false; s.raising = false; } if (!s.present) s.hand = null;
       if (!s.present) s.down = true;
       since(false, 'raisedTogetherSince'); since(false, 'apartSince'); since(s.down, 'downSince');
       return;
@@ -678,8 +691,19 @@ export class GestureInput extends EventTarget {
     // turning: one hand held above the head → s.turnDir ('left' / 'right') while it stays up
     const rz = m.raise || null;
     if (rz !== s.raiseCand) { s.raiseCand = rz; s.raiseSince = now; }
+    // sticky turning mode: starts as soon as a hand is above the head; ends only when the hands are
+    // clearly seen down for lowerHoldMs (or nothing at all is seen for raiseKeepMs). Blurred or missed
+    // frames keep it on, so the drone stays closed and the other hand stays ignored.
+    if (m.anyUp) { s.upLast = now; s.raiseMode = true; s.lowSince = null; }
+    else if (s.raiseMode) {
+      if (m.allDown) s.lowSince ??= now; else s.lowSince = null;
+      if ((s.lowSince != null && now - s.lowSince >= (I.lowerHoldMs ?? 300)) || now - (s.upLast ?? -1e9) > (I.raiseKeepMs ?? 1500)) {
+        s.raiseMode = false; s.lowSince = null;
+        s.afterRaise = true; s.gap = null; s.gapF = null;   // hand lowered: back to the original position, forget the old gap
+      }
+    }
     if (rz && now - s.raiseSince >= I.raiseHoldMs) s.turnDir = rz;
-    else if (!rz && now - s.raiseSince >= I.lowerHoldMs) s.turnDir = null;
+    else if (!s.raiseMode) s.turnDir = null;
     s.joinedNow = heldRaw && s.cand === 'closed';           // palms together right now → face the front
     // ── touch-screen style signals ──
     // gap between the hands, steadied: smooth when slow, instant when fast, frozen when the hands rest
@@ -708,7 +732,10 @@ export class GestureInput extends EventTarget {
     // nothing seen for a while: hands that vanished WIDE apart went out of the picture (keep it open);
     // hands that vanished near the body were joined out of sight or dropped (→ original)
     if (now - (s.gapXSeen ?? -1e9) > (I.gapHoldMs ?? 1500) && s.gap !== 0 && !(s.gap != null && s.gap >= (I.keepOpenGap ?? 1.5))) s.gap = null;
-    s.raising = !!m.raise || !!s.turnDir;                 // one hand up: turning mode
+    s.raising = !!m.raise || !!s.turnDir || !!s.raiseMode; // a hand up: turning mode (drone closed, other hand ignored)
+    if (s.raising) s.afterRaise = false;
+    // after turning: stay in the original position until the hands come together; spreading them then opens it
+    else if (s.afterRaise && s.gap != null && s.gap <= (I.afterRaiseRelease ?? 0.8)) s.afterRaise = false;
     // drag: while one hand is held up, how far it moved sideways since the last frame
     // (+ = toward the person's right, in shoulder widths)
     s.dragging = !!s.turnDir;

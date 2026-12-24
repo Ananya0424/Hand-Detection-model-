@@ -4,7 +4,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 export default {
   // shown in the camera view (D). Change it with every update: open pages reload themselves to the new version
-  version: '2026-12-23 v9 (smooth filter)',
+  version: '2026-12-24 v10 (hand down = original)',
   autoUpdate: true,        // check for a new version every minute; reload when nobody is in front of the camera
   // 'interactive': hands control the drone live (see `interactive` below).
   // 'show': one gesture plays a timed show (see `timeline`).
@@ -47,7 +47,8 @@ export default {
     // turn and stops facing the front. Hands together → back to the original position.
     aboveHeadMargin: 0.35,   // the hand must be this far above the nose (shoulder widths)
     raiseHoldMs: 150,        // raised this long before moving it turns the drone
-    lowerHoldMs: 250,        // lowered this long before it stops after the current turn
+    lowerHoldMs: 300,        // hands clearly seen DOWN this long before turning mode ends (blurred frames don't end it)
+    raiseKeepMs: 1500,       // turning mode also ends if nothing at all is seen for this long
     raiseWristVisibility: 0.5,
     raiseElbowDist: 1.5,     // the raised hand must be this close to one of the visitor's elbows (shoulder widths) — ignores bystanders' hands
     raiseElbowBelowShoulder: 0.6, // ... and that elbow at most this far below the shoulders
