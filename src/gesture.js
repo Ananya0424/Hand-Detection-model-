@@ -638,7 +638,7 @@ export class GestureInput extends EventTarget {
     if (!m.found) {
       s.together = s.apart = s.raised = s.aboveChest = false; s.dn = null; s.cand = null; s.turn = null; s.oneHand = null; s.track = []; s.joinedNow = false; s.raiseCand = null; s.dragX = null;
       if (now - (s.upLast ?? -1e9) > (I.raiseKeepMs ?? 1500)) { s.turnDir = null; s.raiseMode = false; s.dragging = false; s.raising = false; } if (!s.present) s.hand = null;
-      if (!s.present) s.down = true;
+      if (!s.present) { s.down = true; s.afterRaise = false; s.raiseMode = false; }   // person gone: next visitor starts fresh
       since(false, 'raisedTogetherSince'); since(false, 'apartSince'); since(s.down, 'downSince');
       return;
     }
